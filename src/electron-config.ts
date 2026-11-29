@@ -171,12 +171,14 @@ export const readElectronConfig = (root: string): IElectronConfig => {
  * Electron fuses for a packaged game (names of @electron/fuses FuseV1Options).
  * ASAR integrity validation exists on macOS and Windows only.
  */
-export const createElectronFuses = (platform: string, arch: string): {
+export const createElectronFuses = (platform: string, arch: string, universalSlice = false): {
     resetAdHocDarwinSignature: boolean;
     options: Record<string, boolean>;
 } => ({
     // Changing the binary invalidates the ad-hoc signature Apple silicon requires; a real signature replaces it later.
-    "resetAdHocDarwinSignature": platform === "darwin" && arch === "arm64",
+    // Not for the slices of a universal build: the deep re-sign adds _CodeSignature files to the arm64 slice only,
+    // and @electron/universal refuses to merge slices whose files differ. The merged app is signed instead.
+    "resetAdHocDarwinSignature": platform === "darwin" && arch === "arm64" && !universalSlice,
     "options": {
         "RunAsNode": false,
         "EnableNodeOptionsEnvironmentVariable": false,

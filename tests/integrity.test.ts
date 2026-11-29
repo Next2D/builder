@@ -66,6 +66,8 @@ test("packaged Electron runtimes load only the validated ASAR and ignore switche
     ]) {
         const fuses = createElectronFuses(platform, arch);
         assert.equal(fuses.resetAdHocDarwinSignature, adHoc);
+        // The slices of a universal build are merged first and signed afterwards
+        assert.equal(createElectronFuses(platform, arch, true).resetAdHocDarwinSignature, false);
         assert.deepEqual(fuses.options, {
             RunAsNode: false,
             EnableNodeOptionsEnvironmentVariable: false,

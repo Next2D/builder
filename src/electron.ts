@@ -79,7 +79,7 @@ export const buildElectron = async (): Promise<void> => {
         // from being replaced or bypassed: Electron validates it against the hash the packager embeds in
         // the executable, loads the app only from it, and ignores the switches that run other code.
         const lockRuntime = async ({ buildPath, platform, arch }: { buildPath: string; platform: string; arch: string }): Promise<void> => {
-            const fuses = createElectronFuses(platform, arch);
+            const fuses = createElectronFuses(platform, arch, target.arch === "universal");
             const electron = path.join(buildPath, platform === "darwin" ? "Electron.app" : platform === "win32" ? "electron.exe" : "electron");
             await flipFuses(electron, {
                 "version": FuseVersion.V1,
@@ -99,6 +99,13 @@ export const buildElectron = async (): Promise<void> => {
             "prune": false
         }) as string[]);
     }, `${os}-${target.arch}`);
+    // The slices of a universal build skip the ad-hoc re-sign (see createElectronFuses). Without a real
+    // signature the merged app would carry an invalid one that Apple silicon refuses to launch.
+    if (target.platform === "darwin" && target.arch === "universal" && !config.macos.sign && process.env.NEXT2D_STEAM_RELEASE !== "1") {
+        for (const content of outputPaths) {
+            await run("codesign", ["--sign", "-", "--force", "--deep", path.join(content, `${config.appName}.app`)], root);
+        }
+    }
     if (steam) {
         for (const content of outputPaths) {
             recordSteamPackage(content, ctx.platform, target.arch, config, version);

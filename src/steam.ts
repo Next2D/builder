@@ -4,9 +4,9 @@ import { validateSteamId } from "./electron-config.js";
 import type { IElectronConfig, ElectronOS } from "./electron-config.js";
 
 export interface ISteamConfig {
-    appId: string;
-    depotId: string | null;
-    sharedPlatforms?: ElectronOS[];
+    "appId": string;
+    "depotId": string | null;
+    "sharedPlatforms"?: ElectronOS[];
 }
 
 const platforms: ElectronOS[] = ["windows", "macos", "linux"];
@@ -72,8 +72,11 @@ export const writeSteamMetadata = (content: string, platform: string, arch: stri
     const scripts = `${content}-steampipe`;
     fs.mkdirSync(scripts, { "recursive": true });
     const metadata = {
-        platform, arch, executable,
-        localExecutable, depotPath,
+        platform,
+        arch,
+        executable,
+        localExecutable,
+        depotPath,
         "contentRoot": `../${path.basename(content)}`,
         "workingDirectory": "",
         "arguments": "",
@@ -107,9 +110,13 @@ export const recordSteamPackage = (
     const steam = readSteamConfig(config, platform);
     writeSteamMetadata(content, platform, arch, steam, config.executableName);
     const record = {
-        platform, arch, version,
-        "appId": steam?.appId ?? null, "depotId": steam?.depotId ?? null,
-        "appName": config.appName, "executableName": config.executableName,
+        platform,
+        arch,
+        version,
+        "appId": steam?.appId ?? null,
+        "depotId": steam?.depotId ?? null,
+        "appName": config.appName,
+        "executableName": config.executableName,
         "contentRoot": path.basename(content)
     };
     fs.writeFileSync(path.join(path.dirname(content), "steam-package.json"), `${JSON.stringify(record, null, 2)}\n`);
@@ -168,7 +175,7 @@ export const writeSharedSteamDepots = (
         const scripts = path.join(sharedRoot, `depot-${depotId}`);
         fs.mkdirSync(scripts, { "recursive": true });
         const mappings: string[] = [];
-        const launches: { platform: string; arch: string; executable: string; workingDirectory: string; arguments: string }[] = [];
+        const launches: { "platform": string; "arch": string; "executable": string; "workingDirectory": string; "arguments": string }[] = [];
         const missing: string[] = [];
         for (const os of members) {
             const output = path.join(steamRoot, os, "build", environment);
@@ -193,8 +200,12 @@ export const writeSharedSteamDepots = (
             }
         }
         fs.writeFileSync(path.join(scripts, "launch.json"), `${JSON.stringify({
-            "appId": config.steam?.appId, depotId, "ready": !missing.length,
-            "requiredPlatforms": members, missing, "launches": launches
+            "appId": config.steam?.appId,
+            depotId,
+            "ready": !missing.length,
+            "requiredPlatforms": members,
+            missing,
+            "launches": launches
         }, null, 2)}\n`);
         if (missing.length) {
             pending.push(`Depot ${depotId}: ${missing.join("; ")}`);

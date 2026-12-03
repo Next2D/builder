@@ -6,24 +6,24 @@ import { validateNativeBridge } from "./electron-native.js";
 import type { INativeBridgeConfig } from "./electron-native.js";
 
 export type ElectronOS = "windows" | "macos" | "linux";
-export interface IElectronOverlayConfig { enabled: boolean; anchor: "bottom"; clickThrough: boolean }
+export interface IElectronOverlayConfig { "enabled": boolean; "anchor": "bottom"; "clickThrough": boolean }
 export type ElectronMiniAnchor = "bottom-right" | "bottom-left" | "top-right" | "top-left";
 /** A small always-on-top window the game can switch to and back from at run time (idle/companion modes). */
-export interface IElectronMiniConfig { width: number; height: number; anchor: ElectronMiniAnchor; margin: number; alwaysOnTop: boolean; transparent: boolean }
+export interface IElectronMiniConfig { "width": number; "height": number; "anchor": ElectronMiniAnchor; "margin": number; "alwaysOnTop": boolean; "transparent": boolean }
 const MINI_ANCHORS: readonly ElectronMiniAnchor[] = ["bottom-right", "bottom-left", "top-right", "top-left"];
 export interface IElectronConfig {
-    nativeBridge?: INativeBridgeConfig;
-    appId: string;
-    appName: string;
-    description: string;
-    executableName: string;
-    companyName: string;
-    icons: Partial<Record<ElectronOS, string>>;
-    architectures: Partial<Record<ElectronOS, string>>;
-    window: { width: number; height: number; fullscreen: boolean; overlay?: IElectronOverlayConfig; mini?: IElectronMiniConfig };
-    steam?: { appId: string | null; depots: Partial<Record<ElectronOS, string | null>>; branch?: string };
-    macos: { sign: boolean; notarize: boolean; localNetworkUsageDescription?: string };
-    devTools: boolean;
+    "nativeBridge"?: INativeBridgeConfig;
+    "appId": string;
+    "appName": string;
+    "description": string;
+    "executableName": string;
+    "companyName": string;
+    "icons": Partial<Record<ElectronOS, string>>;
+    "architectures": Partial<Record<ElectronOS, string>>;
+    "window": { "width": number; "height": number; "fullscreen": boolean; "overlay"?: IElectronOverlayConfig; "mini"?: IElectronMiniConfig };
+    "steam"?: { "appId": string | null; "depots": Partial<Record<ElectronOS, string | null>>; "branch"?: string };
+    "macos": { "sign": boolean; "notarize": boolean; "localNetworkUsageDescription"?: string };
+    "devTools": boolean;
 }
 
 export const validateSteamId = (value: unknown): string => {
@@ -172,8 +172,8 @@ export const readElectronConfig = (root: string): IElectronConfig => {
  * ASAR integrity validation exists on macOS and Windows only.
  */
 export const createElectronFuses = (platform: string, arch: string, universalSlice = false): {
-    resetAdHocDarwinSignature: boolean;
-    options: Record<string, boolean>;
+    "resetAdHocDarwinSignature": boolean;
+    "options": Record<string, boolean>;
 } => ({
     // Changing the binary invalidates the ad-hoc signature Apple silicon requires; a real signature replaces it later.
     // Not for the slices of a universal build: the deep re-sign adds _CodeSignature files to the arm64 slice only,

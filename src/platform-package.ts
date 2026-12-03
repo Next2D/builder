@@ -25,21 +25,21 @@ import { pathToFileURL } from "node:url";
  */
 export interface PlatformBuildContext {
     /** 対象プラットフォーム名 (例 "switch") */
-    platform: string;
+    "platform": string;
     /** 環境識別子 (例 "prd") */
-    environment: string;
+    "environment": string;
     /** ゲームのプロジェクトルート (絶対パス) */
-    projectDir: string;
+    "projectDir": string;
     /** ビルド済み Web 資材のディレクトリ (index.html がある場所、絶対パス) */
-    webDir: string;
+    "webDir": string;
     /** 書き出し先のルート (vite build.outDir、絶対パス) */
-    outDir: string;
+    "outDir": string;
     /** builder 同梱のネイティブホストのテンプレート (共通コアのソース、絶対パス) */
-    hostTemplateDir: string;
+    "hostTemplateDir": string;
     /** ビルド済み V8 (Windows x64) を用意してそのパスを返す。初回はダウンロードする */
-    resolveV8Root: () => Promise<string>;
+    "resolveV8Root": () => Promise<string>;
     /** builder に渡された引数のうち builder が解釈しなかった残り (process.argv そのまま) */
-    argv: string[];
+    "argv": string[];
 }
 
 /**

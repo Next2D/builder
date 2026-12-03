@@ -8,34 +8,34 @@
  */
 export interface BuildContext {
     /** ビルド対象プラットフォーム (例 "web" / "xbox" / "steam:windows") */
-    platform: string;
+    "platform": string;
     /** 環境識別子 (例 "prd" / "dev") */
-    environment: string;
+    "environment": string;
     /** --preview */
-    preview: boolean;
+    "preview": boolean;
     /** --open */
-    open: boolean;
+    "open": boolean;
     /** --build */
-    build: boolean;
+    "build": boolean;
     /** --v8-root (Xbox) */
-    v8Root: string;
+    "v8Root": string;
     /** Electron CPU architecture (--arch); empty selects a platform default. */
-    arch: string;
+    "arch": string;
     /** Generate shared Steam depot manifests from existing packages only. */
-    steamManifest: boolean;
-    steamUpload: boolean;
-    steamBranch: string;
-    steamRoot: string;
-    steamComment: string;
-    dryRun: boolean;
+    "steamManifest": boolean;
+    "steamUpload": boolean;
+    "steamBranch": string;
+    "steamRoot": string;
+    "steamComment": string;
+    "dryRun": boolean;
     /** vite の loadConfigFromFile 結果 */
-    configObject: Awaited<ReturnType<typeof import("vite").loadConfigFromFile>>;
+    "configObject": Awaited<ReturnType<typeof import("vite").loadConfigFromFile>>;
     /** ビルド出力ディレクトリ (dist/<platformDir>/<env>) */
-    buildDir: string;
+    "buildDir": string;
     /** vite build.outDir (既定 "dist") */
-    outDir: string;
+    "outDir": string;
     /** プラットフォームのパス表現 ("steam:windows" -> "steam/windows") */
-    platformDir: string;
+    "platformDir": string;
 }
 
 /**

@@ -8,7 +8,7 @@ import { resolveToolPackages } from "./tool-packages.js";
 import { applyAndroidIntegrity, applyIosIntegrity, createNativeIntegrityLines } from "./native-integrity.js";
 
 /** Resolve from npm's persistent tool cache without installing into the game. */
-export const getCapacitorCommand = async (): Promise<{ cli: string; env: NodeJS.ProcessEnv }> => {
+export const getCapacitorCommand = async (): Promise<{ "cli": string; "env": NodeJS.ProcessEnv }> => {
     const resolved = await resolveToolPackages("capacitor");
     const packages = ["cli", "core", "ios", "android"].map((name) =>
         resolved[`@capacitor/${name}`]);

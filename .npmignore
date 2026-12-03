@@ -3,6 +3,6 @@ node_modules
 src
 .gitattributes
 .gitignore
-eslint.config.mjs
+.oxlintrc.json
 tsconfig.json
 docs

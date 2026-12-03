@@ -13,8 +13,8 @@ import { findSteamLaunch, recordSteamPackage, writeSharedSteamDepots } from "./s
 import { resolveToolPackages } from "./tool-packages.js";
 
 export const resolveElectronTarget = (platform: string, arch = "", preview = false): {
-    platform: "win32" | "darwin" | "linux";
-    arch: "x64" | "arm64" | "universal";
+    "platform": "win32" | "darwin" | "linux";
+    "arch": "x64" | "arm64" | "universal";
 } => {
     const os = platform.replace(/^steam:/, "");
     const target = { "windows": "win32", "macos": "darwin", "linux": "linux" }[os];
@@ -78,7 +78,7 @@ export const buildElectron = async (): Promise<void> => {
         // The host inside the ASAR checks the game files (integrity.json). The fuses keep the ASAR itself
         // from being replaced or bypassed: Electron validates it against the hash the packager embeds in
         // the executable, loads the app only from it, and ignores the switches that run other code.
-        const lockRuntime = async ({ buildPath, platform, arch }: { buildPath: string; platform: string; arch: string }): Promise<void> => {
+        const lockRuntime = async ({ buildPath, platform, arch }: { "buildPath": string; "platform": string; "arch": string }): Promise<void> => {
             const fuses = createElectronFuses(platform, arch, target.arch === "universal");
             const electron = path.join(buildPath, platform === "darwin" ? "Electron.app" : platform === "win32" ? "electron.exe" : "electron");
             await flipFuses(electron, {
@@ -90,7 +90,9 @@ export const buildElectron = async (): Promise<void> => {
         // The generated host has no npm dependencies or native addons. Packager downloads
         // the pinned Electron runtime directly and uses its normal download cache.
         return await withElectronPackagerTemp(async (tmpdir) => await packager({
-            ...options, dir, ...target,
+            ...options,
+            dir,
+            ...target,
             "afterExtract": [lockRuntime],
             tmpdir,
             "out": outDir,

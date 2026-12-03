@@ -5,12 +5,12 @@ import { readElectronConfig, validateSteamId } from "./electron-config.js";
 import { quoteSteamValue as quote, readSteamPackage } from "./steam.js";
 
 export interface ISteamUploadOptions {
-    root: string;
-    steamRoot: string;
-    environment: string;
-    branch?: string;
-    comment?: string;
-    dryRun?: boolean;
+    "root": string;
+    "steamRoot": string;
+    "environment": string;
+    "branch"?: string;
+    "comment"?: string;
+    "dryRun"?: boolean;
 }
 
 export const validateSteamBranch = (branch: unknown): string => {
@@ -43,7 +43,7 @@ export const prepareSteamUpload = (options: ISteamUploadOptions) => {
     }
     const comment = options.comment ?? `${config.appName} ${version} (${options.environment}, ${branch})`;
     const quotedComment = quote(comment);
-    const groups = new Map<string, { os: string; content: string; arch: string; localExecutable: string }[]>();
+    const groups = new Map<string, { "os": string; "content": string; "arch": string; "localExecutable": string }[]>();
     for (const os of ["windows", "macos", "linux"] as const) {
         const id = config.steam.depots[os];
         if (id === null || id === undefined) {
@@ -65,7 +65,7 @@ export const prepareSteamUpload = (options: ISteamUploadOptions) => {
     fs.mkdirSync(uploads, { "recursive": true });
     const scripts = fs.mkdtempSync(path.join(uploads, `${branch}-`));
     const depotFiles: string[] = [];
-    const launches: { platform: string; arch: string; executable: string; depotId: string }[] = [];
+    const launches: { "platform": string; "arch": string; "executable": string; "depotId": string }[] = [];
     for (const [depot, members] of groups) {
         const mappings = members.map(({ os, content, arch, localExecutable }) => {
             const prefix = members.length > 1 ? `${os}/` : "";
@@ -140,7 +140,10 @@ export const uploadSteam = async (options: ISteamUploadOptions): Promise<void> =
         });
     });
     fs.writeFileSync(path.join(path.dirname(plan.manifest), "upload-result.json"), `${JSON.stringify({
-        "appId": plan.appId, buildId, "requestedBranch": plan.branch, "completedAt": new Date().toISOString()
+        "appId": plan.appId,
+        buildId,
+        "requestedBranch": plan.branch,
+        "completedAt": new Date().toISOString()
     }, null, 2)}\n`);
     console.log(`Uploaded BuildID ${buildId}. Verify the active ${plan.branch} build at https://partner.steamgames.com/apps/builds/${plan.appId}`);
 };

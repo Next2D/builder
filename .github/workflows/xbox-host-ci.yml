@@ -39,7 +39,7 @@ jobs:
     name: RasterCore tests + V8 syntax check (Linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Fetch V8 headers (${{ env.V8_TAG }})
         run: |
           git clone --depth 1 --branch "$V8_TAG" --filter=blob:none --sparse \
@@ -53,16 +53,18 @@ jobs:
     name: WebGL2 binding render tests (Linux, Mesa)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
+          # Node 本体の V8 ヘッダでアドオンをビルドするため、ホストの V8 (V8_TAG) に近い世代に固定する。
+          # 上げる場合は Node 同梱の V8 と V8_TAG の差を確認すること。
           node-version: 24
       - name: Install EGL / OpenGL ES (Mesa, software rendering)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri
       # 結合テスト用: player の renderer worker をバンドルして動かす
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: Next2D/player
           path: player
@@ -84,7 +86,7 @@ jobs:
     # VS2022 (v143) 世代に固定 — GDK ビルドの実ターゲットと同じ toolset で検証する
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       # MSVC 環境 (vcvars64) をサードパーティ action なしで設定する。
       # ilammy/msvc-dev-cmd は Node20 非推奨警告が出るため、実体である
       # 「vcvars64.bat を実行して環境変数を GITHUB_ENV へ書き出す」処理を直接行う。
@@ -175,7 +177,7 @@ jobs:
     name: Game Core API partition audit (WINAPI_FAMILY_GAMES)
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       # MSVC 環境 (vcvars64) をサードパーティ action なしで設定する。
       # ilammy/msvc-dev-cmd は Node20 非推奨警告が出るため、実体である
       # 「vcvars64.bat を実行して環境変数を GITHUB_ENV へ書き出す」処理を直接行う。
@@ -230,7 +232,7 @@ jobs:
     # VS2022 (v143) 世代に固定 — GDK ビルドの実ターゲットと同じ toolset で検証する
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       # MSVC 環境 (vcvars64) をサードパーティ action なしで設定する。
       # ilammy/msvc-dev-cmd は Node20 非推奨警告が出るため、実体である
       # 「vcvars64.bat を実行して環境変数を GITHUB_ENV へ書き出す」処理を直接行う。

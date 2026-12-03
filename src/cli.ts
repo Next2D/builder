@@ -40,20 +40,20 @@ export const echoHelp = (): void =>
  * @typedef {object} ParsedArgs
  */
 export interface ParsedArgs {
-    platform: string;
-    environment: string;
-    preview: boolean;
-    open: boolean;
-    build: boolean;
-    v8Root: string;
-    arch: string;
-    steamManifest: boolean;
-    steamUpload: boolean;
-    steamBranch: string;
-    steamRoot: string;
-    steamComment: string;
-    dryRun: boolean;
-    hasHelp: boolean;
+    "platform": string;
+    "environment": string;
+    "preview": boolean;
+    "open": boolean;
+    "build": boolean;
+    "v8Root": string;
+    "arch": string;
+    "steamManifest": boolean;
+    "steamUpload": boolean;
+    "steamBranch": string;
+    "steamRoot": string;
+    "steamComment": string;
+    "dryRun": boolean;
+    "hasHelp": boolean;
 }
 
 /**

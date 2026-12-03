@@ -13,20 +13,28 @@ jobs:
   lint:
     uses: ./.github/workflows/lint.yml
 
+  integration:
+    uses: ./.github/workflows/ci.yml
+
   publish:
-    needs: [lint]
+    needs: [lint, integration]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
       id-token: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           registry-url: "https://registry.npmjs.org"
       - run: npm install -g npm@latest
       - run: npm ci
+      # インストールしたパッケージがレジストリの署名・attestation と一致するかを検証する
+      - run: npm audit signatures
+      - run: npm run build
+      - run: npm test
+      - run: npm run lint
       - run: npm run release
       - run: npm publish

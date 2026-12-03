@@ -40,8 +40,12 @@ export const withElectronHost = async <T>(
             fs.copyFileSync(path.join(getTemplateDir("electron"), file), path.join(dir, file));
         }
         const pkg = {
-            "name": game.name, "version": game.version, "description": config.description,
-            "private": true, "type": "commonjs", "main": "index.js"
+            "name": game.name,
+            "version": game.version,
+            "description": config.description,
+            "private": true,
+            "type": "commonjs",
+            "main": "index.js"
         };
         fs.writeFileSync(path.join(dir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
         fs.cpSync(resources, path.join(dir, "resources"), { "recursive": true });

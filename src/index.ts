@@ -95,8 +95,12 @@ const execute = async (): Promise<void> =>
     try {
         if (ctx.steamUpload) {
             await uploadSteam({
-                "root": process.cwd(), "steamRoot": ctx.steamRoot || "dist/steam", "environment": ctx.environment,
-                "branch": ctx.steamBranch || undefined, "comment": ctx.steamComment || undefined, "dryRun": ctx.dryRun
+                "root": process.cwd(),
+                "steamRoot": ctx.steamRoot || "dist/steam",
+                "environment": ctx.environment,
+                "branch": ctx.steamBranch || undefined,
+                "comment": ctx.steamComment || undefined,
+                "dryRun": ctx.dryRun
             });
             return;
         }

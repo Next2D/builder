@@ -3,10 +3,10 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 export interface INativeBridgeConfig {
-    methods: string[];
-    targets: Record<string, { directory: string; executable: string }>;
-    backgroundThrottling?: boolean;
-    prepare?: string;
+    "methods": string[];
+    "targets": Record<string, { "directory": string; "executable": string }>;
+    "backgroundThrottling"?: boolean;
+    "prepare"?: string;
 }
 
 export const validateNativeBridge = (value: INativeBridgeConfig | undefined): void => {
@@ -77,6 +77,9 @@ export const stageNativeBridge = (root: string, host: string, config: INativeBri
     if (!target.startsWith("windows-")) {
         fs.chmodSync(path.join(destination, entry.executable), 0o755);
     }
-    return { "executable": entry.executable, "methods": config.methods,
-        ...config.backgroundThrottling !== undefined ? { "backgroundThrottling": config.backgroundThrottling } : {} };
+    return {
+        "executable": entry.executable,
+        "methods": config.methods,
+        ...config.backgroundThrottling !== undefined ? { "backgroundThrottling": config.backgroundThrottling } : {}
+    };
 };

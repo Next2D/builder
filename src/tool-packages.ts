@@ -7,8 +7,10 @@ import { spawn } from "node:child_process";
 const packages = {
     "electron": { "@electron/packager": "20.3.0", "@electron/fuses": "2.1.3" },
     "capacitor": {
-        "@capacitor/cli": "8.5.2", "@capacitor/core": "8.5.2",
-        "@capacitor/ios": "8.5.2", "@capacitor/android": "8.5.2"
+        "@capacitor/cli": "8.5.2",
+        "@capacitor/core": "8.5.2",
+        "@capacitor/ios": "8.5.2",
+        "@capacitor/android": "8.5.2"
     }
 };
 type Tool = keyof typeof packages;
@@ -46,7 +48,8 @@ const acquire = async (tool: Tool): Promise<Record<string, string>> => {
                 "node --input-type=module -e \"import(process.env.NEXT2D_TOOL_RESOLVER)\""
             ], {
                 // A neutral cwd prevents project dependencies and npm hooks influencing tool acquisition.
-                "cwd": dir, "stdio": "inherit",
+                "cwd": dir,
+                "stdio": "inherit",
                 "env": {
                     ...process.env,
                     "NEXT2D_TOOL_RESOLVER": new URL("./resolve-tool-packages.js", import.meta.url).href,

@@ -806,6 +806,14 @@ void next2d_host_set_gamepad(Next2DHost* h, int32_t index, const Next2DGamepadSt
     h->gamepad->SetSnapshot(index, snap);
 }
 
+void next2d_host_set_gamepad_id(Next2DHost* h, const char* id)
+{
+    if (!h || !h->gamepad) {
+        return;
+    }
+    h->gamepad->SetId(id);
+}
+
 void next2d_host_resize(Next2DHost* h, int32_t width, int32_t height)
 {
     if (!h || width <= 0 || height <= 0) {

@@ -117,6 +117,10 @@ NEXT2D_HOST_CORE_API void next2d_host_key_event(
 NEXT2D_HOST_CORE_API void next2d_host_set_gamepad(
     Next2DHost* host, int32_t index, const Next2DGamepadState* state);
 
+/* アプリに Gamepad.id として見せるコントローラーの名前を差し替える (既定は Xbox 系の名前)。
+ * アプリはこの名前で機器の種類を見分けるので、埋め込み側が実際の機器に合わせて渡す。 */
+NEXT2D_HOST_CORE_API void next2d_host_set_gamepad_id(Next2DHost* host, const char* id);
+
 /* デフォルトフレームバッファのピクセルサイズが変わったことを伝える (表示先の解像度が
  * 切り替わったときなど)。アプリには、ブラウザのウィンドウサイズ変更と同じ resize として届く。 */
 NEXT2D_HOST_CORE_API void next2d_host_resize(Next2DHost* host, int32_t width, int32_t height);

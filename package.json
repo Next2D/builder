@@ -1,6 +1,6 @@
 {
   "name": "@next2d/builder",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "A multiplatform builder for the Next2d Framework. It supports exporting to a variety of platforms, including Steam, macOS, Windows, Linux, iOS, Android, Xbox, Nintendo Switch, and the web (HTML).",
   "author": "Toshiyuki Ienaga <ienaga@next2d.app>",
   "license": "MIT",
@@ -41,11 +41,11 @@
     "@next2d/builder": "dist/index.js"
   },
   "devDependencies": {
-    "@stylistic/eslint-plugin": "^6.0.1",
-    "@types/node": "^26.6.11",
-    "oxlint": "^1.96.0",
+    "@stylistic/eslint-plugin": "^6.1.0",
+    "@types/node": "^26.6.12",
+    "oxlint": "^1.98.0",
     "oxlint-tsgolint": "^7.0.2009",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1"
+    "vite": "^8.4.4"
   }
 }

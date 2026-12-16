@@ -510,6 +510,7 @@ void InstallGlobalBindings(v8::Isolate* isolate, v8::Local<v8::Object> global, H
     InstallTimers(isolate, global, host);
     InstallFetch(isolate, global, host);
     InstallNetwork(isolate, global, host);  // XMLHttpRequest/Blob/URL/ImageData
+    InstallWebSocket(isolate, global);
     InstallImage(isolate, global, host);
     InstallAudio(isolate, global, host);
 #if !defined(NEXT2D_ENABLE_WEBGPU) || NEXT2D_ENABLE_WEBGPU

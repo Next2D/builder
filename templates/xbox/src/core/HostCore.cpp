@@ -357,6 +357,7 @@ void DestroyHost(Next2DHost* h)
         h->event_loop->Shutdown();
     }
     ShutdownAudioEvents();
+    ShutdownWebSocket();
     h->host.main_canvas.Reset();
     if (h->runtime) {
         h->runtime->Dispose();
@@ -546,6 +547,7 @@ int32_t next2d_host_frame(Next2DHost* h)
 
         h->gamepad->Poll(now);
         PumpAudioEvents(runtime.isolate());
+        PumpWebSocketEvents(runtime.isolate());
         decodequeue::Pump();
 
         // レンダラが別のスレッドで動いているときは、その返事 (描画の完了など) をフレームの最初に

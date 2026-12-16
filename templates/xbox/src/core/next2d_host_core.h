@@ -196,6 +196,50 @@ NEXT2D_HOST_CORE_API void next2d_host_set_language(const char* language);
 #define NEXT2D_HOST_CORE_HAS_ASSET_INTEGRITY 1
 NEXT2D_HOST_CORE_API void next2d_host_set_asset_integrity(const char* manifest);
 
+/* WebSocket の出来事の種類 (next2d_host_websocket_event の kind)。 */
+enum {
+    NEXT2D_WEBSOCKET_OPEN   = 0,  /* 接続できた。data = 相手が選んだサブプロトコル (無ければ空) */
+    NEXT2D_WEBSOCKET_TEXT   = 1,  /* テキストを 1 通受け取った。data = UTF-8 */
+    NEXT2D_WEBSOCKET_BINARY = 2,  /* バイナリを 1 通受け取った。data = 中身 */
+    NEXT2D_WEBSOCKET_ERROR  = 3,  /* 失敗した (このあと必ず CLOSE を送ること) */
+    NEXT2D_WEBSOCKET_CLOSE  = 4   /* 切断した。code = 切断コード (異常な切断は 1006)、data = 理由 (UTF-8) */
+};
+
+/* アプリの WebSocket (ブラウザと同じ使い方) の通信を受け持つ関数群。
+ * コアは名前解決・TLS・WebSocket の手順を持たないので、通信する環境ではこれを渡す。
+ * 3 つの関数はどれも next2d_host_frame を呼んだスレッドから呼ばれ、待たずにすぐ戻ること
+ * (接続や送信の完了を待つ処理は、関数の中で別のスレッドへ回す)。結果は
+ * next2d_host_websocket_event で知らせる。 */
+typedef struct Next2DWebSocketProvider {
+    /* 以下の関数へそのまま渡される任意の値。 */
+    void* user;
+
+    /* id の接続を始める。url は "ws://…" か "wss://…"。protocols はアプリが指定した
+     * サブプロトコルをカンマで区切ったもの (無ければ空文字列)。
+     * 接続できたら OPEN、できなければ ERROR → CLOSE (code 1006) を知らせる。 */
+    void (*open)(uint32_t id, const char* url, const char* protocols, void* user);
+
+    /* 1 通送る。binary が 0 ならテキスト (UTF-8)、それ以外はバイナリ。data は呼び出しの間だけ有効。
+     * 接続が済む前や、切断を始めた後には呼ばれない。 */
+    void (*send)(uint32_t id, const uint8_t* data, size_t size, int32_t binary, void* user);
+
+    /* 切断を始める。code と reason (UTF-8、NULL 可) を相手へ伝え、切断が済んだら CLOSE を知らせる。
+     * 接続の途中で呼ばれたら、接続をやめて CLOSE を知らせる。 */
+    void (*close)(uint32_t id, int32_t code, const char* reason, void* user);
+} Next2DWebSocketProvider;
+
+/* WebSocket の通信を受け持つ関数群を設定する (不要なら呼ばなくてよい)。next2d_host_create の
+ * 前に呼ぶこと。内容はコピーされる。
+ * 設定しない場合、Windows ではコアが自分で通信し、それ以外の環境ではアプリの接続はすべて
+ * 失敗として届く (error → close、コード 1006)。NULL を渡すと既定に戻る。 */
+NEXT2D_HOST_CORE_API void next2d_host_set_websocket_provider(const Next2DWebSocketProvider* provider);
+
+/* WebSocket の出来事をコアへ知らせる (Next2DWebSocketProvider の実装が呼ぶ)。
+ * どのスレッドから呼んでもよい。data はコピーされる (不要なら NULL と 0)。
+ * アプリへは、次の next2d_host_frame の中で届く。同じ id の出来事は、呼んだ順に届く。 */
+NEXT2D_HOST_CORE_API void next2d_host_websocket_event(
+    uint32_t id, int32_t kind, const uint8_t* data, size_t size, int32_t code);
+
 /* コアを破棄する。 */
 NEXT2D_HOST_CORE_API void next2d_host_destroy(Next2DHost* host);
 

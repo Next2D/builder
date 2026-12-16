@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -145,9 +146,20 @@ bool g_process_initialized = false;
 constexpr double kHeavyFrameMs = 40.0;
 constexpr int kQuietFramesToSettle = 20;
 
-// ---- CPU プロファイル (環境変数 NEXT2D_HOST_PROFILE) ------------------------
-// V8 の sampling CPU プロファイラで、メインの JS が長くかかったフレームを含む区間の
-// self 時間上位を標準エラー出力へ出す。jitless でも動く。画面遷移の引っかかりの原因調査用。
+// ---- CPU プロファイル (環境変数 NEXT2D_HOST_PROFILE / NEXT2D_HOST_PROFILE_PERIOD) ----
+// V8 の sampling CPU プロファイラで、メインの JS の時間の内訳を標準エラー出力へ出す。jitless でも動く。
+//   NEXT2D_HOST_PROFILE        … メインの JS が長くかかったフレームを含む区間 (画面遷移の引っかかりの調査用)
+//   NEXT2D_HOST_PROFILE_PERIOD … 指定した秒数ごとに、その間の全フレームの内訳 (ふだんのフレームの重さの調査用)
+// フレームとフレームの間 (埋め込み側が次のフレームを待つ間) は待機として数え、内訳に入れない。
+//
+// NEXT2D_HOST_PROFILE_SAMPLER=interrupt を指定すると、V8 の標準のサンプラー (シグナルで別スレッドから
+// スタックを読む) の代わりに、別スレッドから一定間隔で JS のスレッドへ割り込みを頼み
+// (Isolate::RequestInterrupt)、割り込んだ時点のスタックを記録する (CpuProfiler::CollectSample)。
+// シグナルや他スレッドのレジスタの読み出しが使えず、標準のサンプラーが動かない環境向け。
+// 割り込みは JS の関数の入口やループの折り返しで受け付けられるので、ネイティブの処理の途中では
+// 記録されない。そのため各サンプルは「前のサンプルからの経過時間」で重み付けして集計する
+// (呼び出したネイティブの処理の時間は、呼び出し元の JS の関数に入る)。フレームの区切りでも
+// 記録し、待機やフレームの外のネイティブの処理が JS の関数に入らないようにする。
 constexpr unsigned kProfileIntervalUs = 500;
 
 // JS の外のメモリの回収を促してから、全体を止める回収に切り替えるまで待つ時間
@@ -175,21 +187,20 @@ std::string ProfileNodeKey(const v8::CpuProfileNode* node)
     return key;
 }
 
-void PrintProfileTop(const char* title, const std::map<std::string, unsigned>& hits, unsigned total, int limit)
+void PrintProfileTop(const char* title, const std::map<std::string, double>& hits, double total, int limit)
 {
-    std::vector<std::pair<std::string, unsigned>> sorted(hits.begin(), hits.end());
+    std::vector<std::pair<std::string, double>> sorted(hits.begin(), hits.end());
     std::sort(sorted.begin(), sorted.end(),
               [](const auto& l, const auto& r) { return l.second > r.second; });
     std::cerr << "[cpuprofile]  " << title << ":" << std::endl;
     int rank = 0;
-    for (const auto& [key, count] : sorted) {
-        if (count == 0 || ++rank > limit) {
+    for (const auto& [key, ms] : sorted) {
+        if (ms <= 0.0 || ++rank > limit) {
             break;
         }
         char line[512];
         std::snprintf(line, sizeof(line), "  %5.1f%%  %7.1fms  %s",
-            total ? 100.0 * count / total : 0.0,
-            count * (kProfileIntervalUs / 1000.0), key.c_str());
+            total > 0.0 ? 100.0 * ms / total : 0.0, ms, key.c_str());
         std::cerr << line << std::endl;
     }
 }
@@ -197,42 +208,64 @@ void PrintProfileTop(const char* title, const std::map<std::string, unsigned>& h
 // 直近 window_ms の間に採ったサンプルだけを集計して出す (時間のかかったフレームの中身だけを見るため)。
 //   self      … その関数自身で使った時間
 //   inclusive … その関数と、そこから呼ばれた関数で使った時間 (どの処理の配下が重いかを見る)
+//   window_ms が 0 以下なら、前回の書き出しからのサンプルをすべて集計する。
 void DumpAndRestartProfile(v8::CpuProfiler* profiler, v8::Isolate* isolate, const char* reason,
-                           double window_ms)
+                           double window_ms, int self_limit = 25, int inclusive_limit = 45)
 {
     v8::HandleScope hs(isolate);
     v8::CpuProfile* profile = profiler->StopProfiling(
         v8::String::NewFromUtf8Literal(isolate, "next2d"));
     if (profile) {
-        const int64_t from = profile->GetEndTime() - static_cast<int64_t>(window_ms * 1000.0);
-        std::map<std::string, unsigned> self_hits;
-        std::map<std::string, unsigned> inclusive_hits;
-        unsigned total = 0;
+        const int64_t from = window_ms > 0.0
+            ? profile->GetEndTime() - static_cast<int64_t>(window_ms * 1000.0)
+            : profile->GetStartTime();
+        // 各サンプルは、前のサンプルからの経過時間で重み付けする (サンプルの間隔がそろわない
+        // 割り込み方式でも、時間で集計できるように)。区間の最初のサンプルは設定の間隔とする。
+        std::map<std::string, double> self_hits;
+        std::map<std::string, double> inclusive_hits;
+        double total = 0.0;
+        double idle = 0.0;
+        unsigned count = 0;
+        int64_t previous = -1;
         std::vector<std::string> seen;
         for (int i = 0; i < profile->GetSamplesCount(); ++i) {
-            if (profile->GetSampleTimestamp(i) < from) {
+            const int64_t timestamp = profile->GetSampleTimestamp(i);
+            const double weight = previous < 0 ? kProfileIntervalUs / 1000.0
+                                               : static_cast<double>(timestamp - previous) / 1000.0;
+            previous = timestamp;
+            if (timestamp < from) {
                 continue;
             }
             const v8::CpuProfileNode* node = profile->GetSample(i);
             if (!node) {
                 continue;
             }
-            ++total;
-            ++self_hits[ProfileNodeKey(node)];
+            // フレームの間の待ち (Isolate::SetIdle) は数えない
+            const char* name = node->GetFunctionNameStr();
+            if (name && std::strcmp(name, "(idle)") == 0) {
+                idle += weight;
+                continue;
+            }
+            total += weight;
+            ++count;
+            self_hits[ProfileNodeKey(node)] += weight;
             // 再帰で同じ関数が何度も積まれていても、1 サンプルにつき 1 回だけ数える
             seen.clear();
             for (const v8::CpuProfileNode* n = node; n; n = n->GetParent()) {
                 std::string key = ProfileNodeKey(n);
                 if (std::find(seen.begin(), seen.end(), key) == seen.end()) {
-                    ++inclusive_hits[key];
+                    inclusive_hits[key] += weight;
                     seen.push_back(std::move(key));
                 }
             }
         }
-        std::cerr << "[cpuprofile] " << reason << ": " << total << " samples in the last "
-                  << static_cast<int>(window_ms) << " ms (interval " << kProfileIntervalUs << "us)" << std::endl;
-        PrintProfileTop("self", self_hits, total, 25);
-        PrintProfileTop("inclusive", inclusive_hits, total, 45);
+        std::cerr << "[cpuprofile] " << reason << ": " << count << " samples ("
+                  << static_cast<int>(total) << " ms busy, "
+                  << static_cast<int>(idle) << " ms idle) in the last "
+                  << static_cast<int>((profile->GetEndTime() - from) / 1000) << " ms (interval "
+                  << kProfileIntervalUs << "us)" << std::endl;
+        PrintProfileTop("self", self_hits, total, self_limit);
+        PrintProfileTop("inclusive", inclusive_hits, total, inclusive_limit);
         profile->Delete();
     }
     profiler->StartProfiling(v8::String::NewFromUtf8Literal(isolate, "next2d"), true);
@@ -249,7 +282,21 @@ struct Next2DHost {
     std::unique_ptr<GamepadManager> gamepad;
     std::unique_ptr<AudioEngine> audio;
     std::unique_ptr<WorkerRuntime> workers;
-    v8::CpuProfiler* cpu_profiler = nullptr;   // NEXT2D_HOST_PROFILE 指定時のみ
+    v8::CpuProfiler* cpu_profiler = nullptr;   // NEXT2D_HOST_PROFILE / NEXT2D_HOST_PROFILE_PERIOD 指定時のみ
+    bool profile_spikes = false;               // NEXT2D_HOST_PROFILE 指定時: 長くかかったフレームの区間を出す
+    double profile_period_ms = 0.0;            // NEXT2D_HOST_PROFILE_PERIOD: 区間全体を出す間隔 (0 = 出さない)
+    // 区間全体の集計を始めた時刻 (0 = まだ始めていない) と、その間のフレームの数・時間
+    // (タスク / メインの rAF / レンダラ)
+    double profile_period_started = 0.0;
+    int profile_frames = 0;
+    double profile_tasks_ms = 0.0;
+    double profile_js_ms = 0.0;
+    double profile_worker_ms = 0.0;
+    // NEXT2D_HOST_PROFILE_SAMPLER=interrupt: 割り込みでサンプルを取るスレッドと、その状態
+    std::thread profile_sampler;
+    std::atomic<bool> profile_sampler_stop{false};
+    std::atomic<bool> profile_busy{false};        // フレームの処理中 (待機中は割り込みを頼まない)
+    std::atomic<bool> profile_requested{false};   // 頼んだ割り込みがまだ受け付けられていない
     bool running = true;
 
     // 負荷の状態 (next2d_host_set_load_callback)。起動直後は負荷が高い状態から始める。
@@ -342,6 +389,10 @@ void SetStr(v8::Isolate* iso, v8::Local<v8::Object> o, const char* k, const char
 
 void DestroyHost(Next2DHost* h)
 {
+    if (h->profile_sampler.joinable()) {
+        h->profile_sampler_stop = true;
+        h->profile_sampler.join();
+    }
     if (h->cpu_profiler) {
         h->cpu_profiler->Dispose();
         h->cpu_profiler = nullptr;
@@ -490,14 +541,36 @@ Next2DHost* next2d_host_create(const Next2DHostConfig* config)
         }
     }
 
-    if (std::getenv("NEXT2D_HOST_PROFILE") != nullptr) {
+    h->profile_spikes = std::getenv("NEXT2D_HOST_PROFILE") != nullptr;
+    if (const char* value = std::getenv("NEXT2D_HOST_PROFILE_PERIOD")) {
+        const double seconds = std::atof(value);
+        h->profile_period_ms = seconds > 0.0 ? seconds * 1000.0 : 0.0;
+    }
+    if (h->profile_spikes || h->profile_period_ms > 0.0) {
         v8::Isolate::Scope iso_scope(h->runtime->isolate());
         v8::HandleScope hs(h->runtime->isolate());
         h->cpu_profiler = v8::CpuProfiler::New(h->runtime->isolate());
         h->cpu_profiler->SetSamplingInterval(kProfileIntervalUs);
         h->cpu_profiler->StartProfiling(
             v8::String::NewFromUtf8Literal(h->runtime->isolate(), "next2d"), true);
-        std::cerr << "[cpuprofile] profiling started" << std::endl;
+        const char* sampler = std::getenv("NEXT2D_HOST_PROFILE_SAMPLER");
+        if (sampler && std::strcmp(sampler, "interrupt") == 0) {
+            h->profile_sampler = std::thread([h] {
+                v8::Isolate* isolate = h->runtime->isolate();
+                while (!h->profile_sampler_stop.load()) {
+                    std::this_thread::sleep_for(std::chrono::microseconds(kProfileIntervalUs));
+                    if (!h->profile_busy.load() || h->profile_requested.exchange(true)) {
+                        continue;
+                    }
+                    isolate->RequestInterrupt([](v8::Isolate* isolate, void* data) {
+                        static_cast<Next2DHost*>(data)->profile_requested = false;
+                        v8::CpuProfiler::CollectSample(isolate);
+                    }, h);
+                }
+            });
+        }
+        std::cerr << "[cpuprofile] profiling started" << (h->profile_sampler.joinable() ? " (interrupt sampler)" : "")
+                  << std::endl;
     }
 
     const std::string boot = ReadFile(bootstrap_js);
@@ -539,6 +612,21 @@ int32_t next2d_host_frame(Next2DHost* h)
         v8::Local<v8::Context> ctx = runtime.context();
         v8::Context::Scope context_scope(ctx);
 
+        // 割り込みでサンプルを取るときは、フレームの区切りでも記録する。そうしないと、待機や
+        // JS の外のネイティブの処理の時間が、次に割り込んだ JS の関数に入ってしまう。
+        // (待機の状態のまま記録したものは "(idle)" になり、内訳に入らない)
+        const bool mark = h->profile_sampler.joinable();
+        const auto mark_profile = [&] {
+            if (mark) {
+                v8::CpuProfiler::CollectSample(runtime.isolate());
+            }
+        };
+        mark_profile();
+        if (h->cpu_profiler) {
+            runtime.isolate()->SetIdle(false);
+            h->profile_busy = true;
+        }
+
         // 作り直せるデータ (シェーダのリンク結果など) を保存先へ書いたら、埋め込み側へ知らせる
         // (書いた内容を確定する操作が必要な保存先のため)。名前は "cache"。
         if (hostcache::TakeWritten() && h->host.storage_saved) {
@@ -558,18 +646,22 @@ int32_t next2d_host_frame(Next2DHost* h)
             runtime.PumpMicrotasks();
         }
 
+        mark_profile();
         event_loop.PumpTimers();
         runtime.PumpMicrotasks();
         const double t_tasks = event_loop.Now();
+        mark_profile();
 
         event_loop.RunAnimationFrame(now);
         runtime.PumpMicrotasks();
         const double t_js = event_loop.Now();
+        mark_profile();
 
         // レンダラ worker がここで WebGL2 コマンドを発行する
         // (専用スレッドの構成では、worker からのメッセージを受け取るだけ)
         h->workers->Pump(now);
         const double t_worker = event_loop.Now();
+        mark_profile();
 
         runtime.PumpPlatformTasks();
 
@@ -628,11 +720,36 @@ int32_t next2d_host_frame(Next2DHost* h)
             return ms > 0.0 ? ms : 300.0;
         }();
         const double longest = std::max({ t_tasks - now, t_js - t_tasks, t_worker - t_js });
-        if (h->cpu_profiler && longest > profile_threshold) {
+        if (h->cpu_profiler && h->profile_spikes && longest > profile_threshold) {
             char reason[96];
             std::snprintf(reason, sizeof(reason), "spike (tasks %.0f ms, js %.0f ms, worker %.0f ms)",
                           t_tasks - now, t_js - t_tasks, t_worker - t_js);
             DumpAndRestartProfile(h->cpu_profiler, runtime.isolate(), reason, t_worker - now + 1.0);
+            // 書き出すと記録が仕切り直されるので、区間全体の集計もここから数え直す
+            h->profile_period_started = 0.0;
+        } else if (h->cpu_profiler && h->profile_period_ms > 0.0) {
+            // 区間全体の内訳: 指定の間隔ごとに、その間の全サンプルと、フレームの時間の平均を出す
+            if (h->profile_period_started == 0.0) {
+                h->profile_period_started = now;
+                h->profile_frames = 0;
+                h->profile_tasks_ms = 0.0;
+                h->profile_js_ms = 0.0;
+                h->profile_worker_ms = 0.0;
+            }
+            ++h->profile_frames;
+            h->profile_tasks_ms += t_tasks - now;
+            h->profile_js_ms += t_js - t_tasks;
+            h->profile_worker_ms += t_worker - t_js;
+            if (t_worker - h->profile_period_started >= h->profile_period_ms) {
+                const double frames = static_cast<double>(h->profile_frames);
+                char reason[160];
+                std::snprintf(reason, sizeof(reason),
+                              "period (%d frames, avg tasks %.1f ms, js %.1f ms, worker %.1f ms)",
+                              h->profile_frames, h->profile_tasks_ms / frames, h->profile_js_ms / frames,
+                              h->profile_worker_ms / frames);
+                DumpAndRestartProfile(h->cpu_profiler, runtime.isolate(), reason, 0.0, 40, 80);
+                h->profile_period_started = 0.0;
+            }
         }
 
         // 環境変数 NEXT2D_HOST_PERF を設定すると、時間のかかったフレームの内訳を出す
@@ -743,6 +860,15 @@ int32_t next2d_host_frame(Next2DHost* h)
     // 少しずつずれて、動きが周期的に引っかかって見える。
     static const bool pacing = std::getenv("NEXT2D_HOST_NO_PACING") == nullptr;
     const double frame_ms = event_loop.Now() - now;
+    // ここから次のフレームまでは待機 (プロファイルで内訳に入れない)
+    if (h->cpu_profiler) {
+        if (h->profile_sampler.joinable()) {
+            v8::Isolate::Scope isolate_scope(runtime.isolate());
+            v8::CpuProfiler::CollectSample(runtime.isolate());
+        }
+        h->profile_busy = false;
+        runtime.isolate()->SetIdle(true);
+    }
     if (pacing && frame_ms < 15.0) {
         std::this_thread::sleep_for(
             std::chrono::microseconds(static_cast<long long>((15.0 - frame_ms) * 1000.0)));

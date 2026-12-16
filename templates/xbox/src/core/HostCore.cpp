@@ -150,6 +150,9 @@ constexpr int kQuietFramesToSettle = 20;
 // self 時間上位を標準エラー出力へ出す。jitless でも動く。画面遷移の引っかかりの原因調査用。
 constexpr unsigned kProfileIntervalUs = 500;
 
+// JS の外のメモリの回収を促してから、全体を止める回収に切り替えるまで待つ時間
+constexpr double kExternalGcWaitMs = 8000.0;
+
 std::string ProfileNodeKey(const v8::CpuProfileNode* node)
 {
     const char* name = node->GetFunctionNameStr();
@@ -254,6 +257,28 @@ struct Next2DHost {
     int quiet_frames = 0;
     void (*load_callback)(int32_t loading, void* user) = nullptr;
     void* load_callback_user = nullptr;
+
+    // JS の外に確保されたメモリ (ArrayBuffer の中身) が、前回の回収からこの量だけ増えたら、
+    // 不要になった分の回収を V8 に促す (0 = 促さない。環境変数 NEXT2D_HOST_EXTERNAL_GC_MB)。
+    // V8 は JS のヒープの大きさを主な目安に回収の時期を決めるので、ヒープは小さいまま大きな
+    // バッファを抱えるアプリ (画像の画素を大量に持つなど) では、使い終えたバッファが長く残る。
+    // メモリの少ない環境では、その間に次の確保が重なって足りなくなる。
+    //
+    // 促し方は 2 段階。まず、フレームを止めずに少しずつ進む回収を始めさせる。読み込みの途中
+    // のように、増えた分がすべて使用中のときは回収しても何も減らないので、ここで全体を止める
+    // 回収を行うと、止まるだけで得るものが無い。始めさせた回収が一定時間たっても終わらない
+    // ときだけ、全体を止める回収を行う。V8 が自分の判断で全体の回収を終えたときも、そこを
+    // 新しい基準にする (直後に重ねて促さない)。
+    size_t external_gc_threshold = 0;
+    size_t external_gc_baseline = 0;
+    int external_gc_frames = 0;
+    // 全体の回収が終わった回数 (V8 の回収終了の通知で増える) と、最後に確かめたときの値
+    int external_gc_full_count = 0;
+    int external_gc_full_seen = 0;
+    // 少しずつ進む回収を始めさせて、終わるのを待っているか。始めさせた時刻と、そのときの量
+    bool external_gc_pending = false;
+    double external_gc_requested_at = 0.0;
+    size_t external_gc_requested_size = 0;
 
     // レンダラ (worker) を専用スレッドで動かしているか (next2d_host_set_render_thread)
     bool render_thread = false;
@@ -407,12 +432,12 @@ Next2DHost* next2d_host_create(const Next2DHostConfig* config)
 
     if (!g_process_initialized) {
         if (h->render_thread) {
-            // isolate を複数持つ構成では、若い世代の GC を並列に行う機能 (parallel scavenge) を止める。
-            // 有効のままだと、worker の isolate で GC の管理情報 (WeakMap の書き込み記録) が壊れて
-            // 異常終了することがある (PC 環境で 6〜7 回に 1 回ほど再現し、止めると再現しなくなった。
-            // GC の他の並列処理だけを止めても再現した)。若い世代の GC は生き残ったオブジェクトの量に
-            // 比例する短い処理なので、1 スレッドで行っても停止時間への影響は小さい。
-            v8::V8::SetFlagsFromString("--no-parallel-scavenge");
+            // isolate を複数持つ構成では、GC を補助スレッドで並列・並行に行う機能をすべて止める。
+            // 有効のままだと、GC の管理情報 (WeakMap の書き込み記録) が壊れて、若い世代の GC の
+            // 途中で異常終了することがある。若い世代の GC の並列化 (parallel scavenge) だけを止めると
+            // 頻度は下がるが、WeakMap を多く使うアプリではまだ再現した (PC 環境で 13 回に 3 回。
+            // すべて止めると 20 回で 0 回)。GC の停止時間は補助スレッドのぶん延びうる。
+            v8::V8::SetFlagsFromString("--single-threaded-gc");
         }
         V8Runtime::InitializeProcess(nullptr);
         g_process_initialized = true;
@@ -448,6 +473,20 @@ Next2DHost* next2d_host_create(const Next2DHostConfig* config)
         v8::Context::Scope cs(ctx);
         ctx->SetAlignedPointerInEmbedderData(kEventLoopEmbedderSlot, h->event_loop.get());
         InstallWorker(h->runtime->isolate(), ctx->Global(), &h->host);
+    }
+
+    // JS の外に確保されたメモリの回収を促すしきい値 (MiB)。メモリの少ない環境が設定する
+    if (const char* value = std::getenv("NEXT2D_HOST_EXTERNAL_GC_MB")) {
+        const int mb = std::atoi(value);
+        if (mb > 0) {
+            h->external_gc_threshold = static_cast<size_t>(mb) * 1024 * 1024;
+            // 全体の回収が終わるたびに数える (通知の中では数えるだけ。V8 を呼び返さない)
+            h->runtime->isolate()->AddGCEpilogueCallback(
+                [](v8::Isolate*, v8::GCType, v8::GCCallbackFlags, void* data) {
+                    ++static_cast<Next2DHost*>(data)->external_gc_full_count;
+                },
+                h, v8::kGCTypeMarkSweepCompact);
+        }
     }
 
     if (std::getenv("NEXT2D_HOST_PROFILE") != nullptr) {
@@ -531,6 +570,52 @@ int32_t next2d_host_frame(Next2DHost* h)
         const double t_worker = event_loop.Now();
 
         runtime.PumpPlatformTasks();
+
+        // JS の外に確保されたメモリが増え続けていたら、不要になった分の回収を促す
+        // (毎フレーム調べるほどのものではないので、30 フレームに 1 回)
+        if (h->external_gc_threshold != 0 && ++h->external_gc_frames >= 30) {
+            h->external_gc_frames = 0;
+            v8::HeapStatistics heap;
+            runtime.isolate()->GetHeapStatistics(&heap);
+            const size_t external = heap.external_memory();
+            const bool perf = std::getenv("NEXT2D_HOST_PERF") != nullptr;
+            if (h->external_gc_full_count != h->external_gc_full_seen) {
+                // 全体の回収が終わった (促したもの・V8 が自分で行ったもののどちらでも)
+                h->external_gc_full_seen = h->external_gc_full_count;
+                if (h->external_gc_pending && perf) {
+                    std::cerr << "[HostCore] external memory " << h->external_gc_requested_size / (1024 * 1024)
+                              << " MiB -> " << external / (1024 * 1024) << " MiB (collected in the background, "
+                              << static_cast<int>(event_loop.Now() - h->external_gc_requested_at) << " ms)"
+                              << std::endl;
+                }
+                h->external_gc_pending = false;
+                h->external_gc_baseline = external;
+            } else if (external < h->external_gc_baseline) {
+                // 回収の後から、遅れて解放された分
+                h->external_gc_baseline = external;
+            } else if (h->external_gc_pending) {
+                if (event_loop.Now() - h->external_gc_requested_at >= kExternalGcWaitMs) {
+                    // 始めさせた回収が終わらない。全体を止めて回収する
+                    const double gc_started = event_loop.Now();
+                    runtime.isolate()->LowMemoryNotification();
+                    runtime.isolate()->GetHeapStatistics(&heap);
+                    h->external_gc_full_seen = h->external_gc_full_count;
+                    h->external_gc_pending = false;
+                    h->external_gc_baseline = heap.external_memory();
+                    if (perf) {
+                        std::cerr << "[HostCore] external memory " << external / (1024 * 1024) << " MiB -> "
+                                  << h->external_gc_baseline / (1024 * 1024) << " MiB (collected in "
+                                  << static_cast<int>(event_loop.Now() - gc_started) << " ms)" << std::endl;
+                    }
+                }
+            } else if (external - h->external_gc_baseline >= h->external_gc_threshold) {
+                // フレームを止めずに少しずつ進む回収を始めさせる (続きは PumpPlatformTasks が進める)
+                runtime.isolate()->MemoryPressureNotification(v8::MemoryPressureLevel::kModerate);
+                h->external_gc_pending = true;
+                h->external_gc_requested_at = event_loop.Now();
+                h->external_gc_requested_size = external;
+            }
+        }
 
         // プロファイル中: メインの JS が長くかかったフレームを含む区間を書き出して仕切り直す
         // (タイマー側やレンダラ側が長くかかったフレームも対象。しきい値は NEXT2D_HOST_PROFILE に

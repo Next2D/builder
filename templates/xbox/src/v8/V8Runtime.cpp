@@ -8,6 +8,7 @@
 #include "platform/AssetIntegrity.h"
 #include "bindings/Bindings.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -67,6 +68,12 @@ void ReportPromiseReject(v8::PromiseRejectMessage message)
 
 // young generation の大きさ (V8Runtime::Initialize の説明を参照)
 constexpr size_t kYoungGenerationBytes = 64 * 1024 * 1024;
+
+// old generation の上限の初期値 (V8Runtime::InitializeProcess の説明を参照)
+constexpr const char* kInitialOldSpaceFlag = "--initial-old-space-size=256";
+
+// 1 フレームの中で V8 のフォアグラウンドタスクに使う時間の目安 (V8Runtime::PumpPlatformTasks)
+constexpr double kPlatformTaskBudgetMs = 3.0;
 
 } // namespace
 
@@ -129,6 +136,15 @@ void V8Runtime::InitializeProcess(const char* exec_path)
     v8::V8::SetFlagsFromString("--jitless");
     v8::V8::SetFlagsFromString("--no-flush-bytecode");
     v8::V8::SetFlagsFromString("--no-lazy");
+    // - --initial-old-space-size: old generation の上限の初期値 (MB)。V8 は「old generation の空き
+    //   (上限 - 使用量) が young generation の容量より小さい」間、全体の GC (mark-compact) の準備を
+    //   始め続ける (young generation の中身がすべて old generation へ移っても収まるようにするため)。
+    //   上限は GC のたびに使用量から決め直され、使用量が数十 MB のアプリでは空きが 40 MB ほどにしか
+    //   ならない。young generation を 64MB に広げている (Initialize) ので常にこの条件に当たり、
+    //   回収するものが無くても全体の GC を休みなく繰り返す (使用量 69MB のアプリで約 1 秒に 1 回。
+    //   インタプリタだけで動く開発機では 1 回 0.3 秒ほど)。このフラグを与えると、上限はこの値より
+    //   下がらない (ResourceConstraints の初期値の指定では、最初の GC の後に上限が下がる)。
+    v8::V8::SetFlagsFromString(kInitialOldSpaceFlag);
     // 開発用: 環境変数 NEXT2D_V8_FLAGS で追加のフラグを渡せる (空白区切り。調整の効果を測るため)。
     // --jitless より後に渡すので、JIT を有効にするフラグを書いても実行可能メモリが要る環境では動かない。
     if (const char* extra = std::getenv("NEXT2D_V8_FLAGS")) {
@@ -176,6 +192,9 @@ bool V8Runtime::Initialize(HostContext* host)
     // scavenge の停止時間は生存オブジェクト量に比例し空間サイズには比例しないため、
     // 拡大はほぼ純粋に頻度低減として効く。
     create_params_.constraints.set_max_young_generation_size_in_bytes(kYoungGenerationBytes);
+
+    // (young generation を広げたぶん、old generation の上限の初期値も広げてある。
+    //  InitializeProcess の --initial-old-space-size の説明を参照)
 
     isolate_ = v8::Isolate::New(create_params_);
     isolate_->SetData(kHostContextSlot, host);
@@ -410,8 +429,17 @@ void V8Runtime::PumpMicrotasks()
 
 void V8Runtime::PumpPlatformTasks()
 {
+    // フォアグラウンドタスクを処理する。空になるまでは回さず、時間の目安を超えたら残りは次の
+    // フレームへ回す。V8 は全体の GC の準備 (incremental marking) を「短い 1 ステップを行い、
+    // 続きを次のタスクとして積む」形で進める。空になるまで回すと、数百ステップが 1 フレームの
+    // 中で続けて走り、分割した意味が無くなってフレームが止まる (使用量 69MB で PC 18 ms、
+    // インタプリタだけで動く開発機では 0.3 秒ほど)。
+    const auto started = std::chrono::steady_clock::now();
     while (v8::platform::PumpMessageLoop(platform_.get(), isolate_)) {
-        // フォアグラウンドタスクを空になるまで処理
+        const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - started;
+        if (elapsed.count() >= kPlatformTaskBudgetMs) {
+            break;
+        }
     }
 }
 

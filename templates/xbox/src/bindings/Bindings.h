@@ -94,6 +94,13 @@ void InstallWorker(v8::Isolate* isolate, v8::Local<v8::Object> global, HostConte
 // XMLHttpRequest / Blob / URL.createObjectURL / ImageData (Network.cpp)
 void InstallNetwork(v8::Isolate* isolate, v8::Local<v8::Object> global, HostContext* host);
 
+// WebSocket (通信は next2d_host_set_websocket_provider で渡された関数群、または既定の実装に任せる)
+void InstallWebSocket(v8::Isolate* isolate, v8::Local<v8::Object> global);
+// 通信側から届いた出来事 (接続完了・受信・切断) をアプリへ配る。毎フレーム、メインのスレッドで呼ぶ
+void PumpWebSocketEvents(v8::Isolate* isolate);
+// 開いたままの接続を閉じる (終了時)
+void ShutdownWebSocket();
+
 // HTMLVideoElement を生成する (Video.cpp)。document.createElement("video") から使用。
 v8::Local<v8::Object> CreateVideoElement(v8::Isolate* isolate, HostContext* host);
 

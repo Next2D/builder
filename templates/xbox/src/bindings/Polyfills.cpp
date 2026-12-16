@@ -440,6 +440,31 @@ const char kPolyfills6[] = R"JS(
         el.focus = function () {};
         el.blur = function () {};
 
+        // append / prepend は文字列 (テキストノード相当) も受け取る。画面には出ないので要素だけをつなぐ。
+        el.append = function () {
+            for (var i = 0; i < arguments.length; i++) {
+                var node = arguments[i];
+                if (node && typeof node === "object") { this.appendChild(node); }
+            }
+        };
+        el.prepend = function () {
+            for (var i = arguments.length - 1; i >= 0; i--) {
+                var node = arguments[i];
+                if (node && typeof node === "object") {
+                    this.insertBefore(node, this.children.length ? this.children[0] : null);
+                }
+            }
+        };
+        el.replaceChildren = function () {
+            while (this.children.length) { this.removeChild(this.children[0]); }
+            this.append.apply(this, arguments);
+        };
+        el.click = function () {
+            if (typeof this.dispatchEvent === "function") {
+                this.dispatchEvent(new global.Event("click", { bubbles: true, cancelable: true }));
+            }
+        };
+
         if (typeof el.addEventListener !== "function") {
             var listeners = {};
             el.addEventListener = function (type, fn) {

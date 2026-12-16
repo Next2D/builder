@@ -9,6 +9,8 @@
 #include <bcrypt.h>
 #pragma comment(lib, "bcrypt.lib")
 #else
+#include <cstdlib>
+#include <utility>
 #include <random>
 #endif
 
@@ -326,6 +328,58 @@ void OffscreenCanvasConstructor(const v8::FunctionCallbackInfo<v8::Value>& args)
     args.GetReturnValue().Set(CreateOffscreenCanvas(isolate, host, w, h));
 }
 
+// structuredClone で複製できない値 (関数など) を渡されたときの例外を投げる
+class CloneDelegate : public v8::ValueSerializer::Delegate {
+public:
+    explicit CloneDelegate(v8::Isolate* isolate) : isolate_(isolate) {}
+
+    void ThrowDataCloneError(v8::Local<v8::String> message) override
+    {
+        v8::Local<v8::Context> ctx = isolate_->GetCurrentContext();
+        v8::Local<v8::Value> error = v8::Exception::Error(message);
+        if (error->IsObject()) {
+            (void) error.As<v8::Object>()->Set(ctx, Str(isolate_, "name"), Str(isolate_, "DataCloneError"));
+        }
+        isolate_->ThrowException(error);
+    }
+
+private:
+    v8::Isolate* isolate_;
+};
+
+// structuredClone(value) -> 複製した値
+// 値を V8 の直列化形式へ書き出して読み戻す (ブラウザの構造化複製と同じ規則: 入れ子・循環参照・
+// Map / Set / Date / RegExp / ArrayBuffer / 型付き配列を複製し、関数などは DataCloneError)。
+// 第 2 引数の transfer には対応しない (ArrayBuffer は常に複写する)。
+void StructuredClone(const v8::FunctionCallbackInfo<v8::Value>& args)
+{
+    v8::Isolate* isolate = args.GetIsolate();
+    v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
+    if (args.Length() < 1) {
+        isolate->ThrowException(v8::Exception::TypeError(
+            Str(isolate, "structuredClone requires 1 argument")));
+        return;
+    }
+
+    CloneDelegate delegate(isolate);
+    v8::ValueSerializer serializer(isolate, &delegate);
+    serializer.WriteHeader();
+    bool written = false;
+    if (!serializer.WriteValue(ctx, args[0]).To(&written) || !written) {
+        return;  // 例外は投げてある
+    }
+    const std::pair<uint8_t*, size_t> buffer = serializer.Release();
+
+    v8::ValueDeserializer deserializer(isolate, buffer.first, buffer.second);
+    bool header = false;
+    v8::Local<v8::Value> result;
+    if (deserializer.ReadHeader(ctx).To(&header) && header
+        && deserializer.ReadValue(ctx).ToLocal(&result)) {
+        args.GetReturnValue().Set(result);
+    }
+    std::free(buffer.first);
+}
+
 } // namespace
 
 namespace {
@@ -365,6 +419,9 @@ void InstallDomShims(v8::Isolate* isolate, v8::Local<v8::Object> global, HostCon
         SetMethod(isolate, crypto, "randomUUID", CryptoRandomUUID);
         SetValue(isolate, global, "crypto", crypto);
     }
+
+    // structuredClone (値の深い複製)
+    SetMethod(isolate, global, "structuredClone", StructuredClone);
 
     // localStorage のファイル I/O バックエンド (Polyfills.cpp の JS が利用)
     SetMethod(isolate, global, "__next2d_storage_load", StorageLoad);
@@ -453,6 +510,7 @@ void InstallGlobalBindings(v8::Isolate* isolate, v8::Local<v8::Object> global, H
     InstallTimers(isolate, global, host);
     InstallFetch(isolate, global, host);
     InstallNetwork(isolate, global, host);  // XMLHttpRequest/Blob/URL/ImageData
+    InstallWebSocket(isolate, global);
     InstallImage(isolate, global, host);
     InstallAudio(isolate, global, host);
 #if !defined(NEXT2D_ENABLE_WEBGPU) || NEXT2D_ENABLE_WEBGPU

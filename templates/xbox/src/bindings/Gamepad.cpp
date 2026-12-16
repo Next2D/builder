@@ -11,12 +11,13 @@ using v8util::Str;
 namespace {
 
 v8::Local<v8::Object> BuildGamepad(v8::Isolate* isolate, v8::Local<v8::Context> ctx,
-                                   const GamepadSnapshot& snap, int index)
+                                   const GamepadSnapshot& snap, int index,
+                                   const std::string& id)
 {
     v8::Local<v8::Object> pad = v8::Object::New(isolate);
 
     v8util::SetValue(isolate, pad, "index", v8::Integer::New(isolate, index));
-    v8util::SetValue(isolate, pad, "id", Str(isolate, "Xbox Wireless Controller (STANDARD GAMEPAD)"));
+    v8util::SetValue(isolate, pad, "id", Str(isolate, id.c_str()));
     v8util::SetValue(isolate, pad, "mapping", Str(isolate, "standard"));
     v8util::SetValue(isolate, pad, "connected", v8::Boolean::New(isolate, snap.connected));
     v8util::SetValue(isolate, pad, "timestamp", v8::Number::New(isolate, snap.timestamp));
@@ -54,7 +55,7 @@ void GetGamepads(const v8::FunctionCallbackInfo<v8::Value>& args)
     for (size_t i = 0; i < snaps.size(); ++i) {
         if (snaps[i].connected) {
             result->Set(ctx, static_cast<uint32_t>(i),
-                        BuildGamepad(isolate, ctx, snaps[i], static_cast<int>(i))).Check();
+                        BuildGamepad(isolate, ctx, snaps[i], static_cast<int>(i), mgr->id())).Check();
         } else {
             result->Set(ctx, static_cast<uint32_t>(i), v8::Null(isolate)).Check();
         }

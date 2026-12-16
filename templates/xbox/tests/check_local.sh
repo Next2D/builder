@@ -66,6 +66,8 @@ FILES=(
     src/bindings/Polyfills.cpp
     src/bindings/Network.cpp
     src/bindings/Fetch.cpp
+    src/bindings/WebSocket.cpp
+    src/platform/WebSocketProvider.cpp
     src/bindings/Canvas.cpp
     src/bindings/ShapeAccelerator.cpp
     src/bindings/Audio.cpp

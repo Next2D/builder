@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 struct IGameInput;
@@ -39,9 +40,15 @@ public:
     // 外部入力モード用: index 番のパッド状態を書き込む。範囲外は無視。
     void SetSnapshot(int index, const GamepadSnapshot& snapshot);
 
+    // Gamepad.id としてアプリに見せる名前。アプリはこの名前でコントローラーの種類を見分ける
+    // (ボタンの刻印の並びなど)。埋め込み側が、実際につながる機器に合わせて差し替えられる。
+    const std::string& id() const { return id_; }
+    void SetId(const char* id) { if (id && *id) { id_ = id; } }
+
 private:
     IGameInput* game_input_ = nullptr;
     std::vector<GamepadSnapshot> snapshots_;
+    std::string id_ = "Xbox Wireless Controller (STANDARD GAMEPAD)";
 };
 
 } // namespace next2d

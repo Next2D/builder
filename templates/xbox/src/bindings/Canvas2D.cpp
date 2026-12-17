@@ -529,10 +529,29 @@ void GetImageData(const v8::FunctionCallbackInfo<v8::Value>& a)
     // (canvas のピクセルを作らない)。
     if (c->surface.source != nullptr && x == 0 && y == 0 &&
         w == c->surface.width && h == c->surface.height) {
-        auto direct = v8::ArrayBuffer::NewBackingStore(iso, bytes,
-            v8::BackingStoreInitializationMode::kUninitialized);
-        raster::CompositeOntoTransparent(static_cast<uint8_t*>(direct->Data()), c->surface.source,
-                                         static_cast<size_t>(w) * h);
+        // 読み込みのときに合成済みの結果を作ってあれば、写さずにそのまま渡す (1 回だけ)
+        DecodedImage* image = nullptr;
+        if (!c->source_image.IsEmpty()) {
+            v8::Local<v8::Object> source = c->source_image.Get(iso);
+            if (source->InternalFieldCount() >= 1) {
+                v8::Local<v8::Data> field = source->GetInternalField(0);
+                if (field->IsValue() && field.As<v8::Value>()->IsExternal()) {
+                    image = static_cast<DecodedImage*>(field.As<v8::Value>().As<v8::External>()->Value());
+                }
+            }
+        }
+        std::unique_ptr<v8::BackingStore> direct;
+        if (image != nullptr && image->composite && image->composite_bytes == bytes &&
+            image->rgba.data() == c->surface.source) {
+            direct = v8::ArrayBuffer::NewBackingStore(image->composite.release(), bytes,
+                [](void* data, size_t, void*) { delete[] static_cast<uint8_t*>(data); }, nullptr);
+            image->composite_bytes = 0;
+        } else {
+            direct = v8::ArrayBuffer::NewBackingStore(iso, bytes,
+                v8::BackingStoreInitializationMode::kUninitialized);
+            raster::CompositeOntoTransparent(static_cast<uint8_t*>(direct->Data()), c->surface.source,
+                                             static_cast<size_t>(w) * h);
+        }
         auto direct_buffer = v8::ArrayBuffer::New(iso, std::move(direct));
         v8::Local<v8::Object> direct_data = v8::Object::New(iso);
         SetValue(iso, direct_data, "width", v8::Integer::New(iso, w));

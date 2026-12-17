@@ -4,6 +4,7 @@
 #include "AssetLoader.h"
 #include "EventTarget.h"
 #include "ImageSource.h"
+#include "RasterCore.h"
 #include "platform/DecodeQueue.h"
 #include "platform/ImageDecoder.h"
 #include "v8/V8Util.h"
@@ -91,6 +92,13 @@ void LoadImageFromSrc(v8::Isolate* isolate, v8::Local<v8::Object> self, const st
                 }
             }
             *ok = DecodeImage(input, *decoded);
+            // 画像を canvas へ写して全体を読む (getImageData) ときの結果を、ここで先に作っておく
+            const size_t pixel_count = static_cast<size_t>(decoded->width) * decoded->height;
+            if (*ok && pixel_count > 0 && decoded->rgba.size() == pixel_count * 4) {
+                decoded->composite.reset(new uint8_t[pixel_count * 4]);
+                decoded->composite_bytes = pixel_count * 4;
+                raster::CompositeOntoTransparent(decoded->composite.get(), decoded->rgba.data(), pixel_count);
+            }
         },
         // メインスレッド: 結果を image オブジェクトへ反映し load を発火
         [isolate, image_ref, decoded, ok]() {

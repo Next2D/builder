@@ -144,6 +144,10 @@ void LoadImageFromSrc(v8::Isolate* isolate, v8::Local<v8::Object> self, const st
 }
 
 // Image コンストラクタ: src セッターで読み込み+デコードし load イベントを発火する。
+// プロパティの初期値・メソッド・src の読み書きは InstallImage で雛形 (InstanceTemplate /
+// PrototypeTemplate) に一度だけ設定しておく。ここで 1 つずつ設定すると、画像を作るたびに
+// 関数 4 つと src の読み書き用の仕組みを新しく作ることになり、実機では new Image() 1 回に
+// 約 150 µs かかっていた (画像を次々と読み込む場面で効いてくる)。
 void ImageConstructor(const v8::FunctionCallbackInfo<v8::Value>& args)
 {
     v8::Isolate* isolate = args.GetIsolate();
@@ -151,46 +155,36 @@ void ImageConstructor(const v8::FunctionCallbackInfo<v8::Value>& args)
         v8util::ThrowTypeError(isolate, "Image must be called with new");
         return;
     }
-    v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
-    v8::Local<v8::Object> self = args.This();
+    args.GetReturnValue().Set(args.This());
+}
 
-    v8util::SetValue(isolate, self, "__isImageElement", v8::Boolean::New(isolate, true));
-    v8util::SetValue(isolate, self, "tagName", Str(isolate, "IMG"));
-    v8util::SetValue(isolate, self, "localName", Str(isolate, "img"));
-    v8util::SetValue(isolate, self, "complete", v8::Boolean::New(isolate, false));
-    v8util::SetValue(isolate, self, "width", v8::Integer::New(isolate, 0));
-    v8util::SetValue(isolate, self, "height", v8::Integer::New(isolate, 0));
-    v8util::SetValue(isolate, self, "naturalWidth", v8::Integer::New(isolate, 0));
-    v8util::SetValue(isolate, self, "naturalHeight", v8::Integer::New(isolate, 0));
-    InstallEventTarget(isolate, self);   // addEventListener("load"/"error")
+void ImageSrcGetter(const v8::FunctionCallbackInfo<v8::Value>& args)
+{
+    v8::Isolate* iso = args.GetIsolate();
+    v8::Local<v8::Value> v;
+    if (args.This()->Get(iso->GetCurrentContext(), Str(iso, "__src")).ToLocal(&v) &&
+        !v->IsUndefined()) {
+        args.GetReturnValue().Set(v);
+    } else {
+        args.GetReturnValue().Set(Str(iso, ""));
+    }
+}
 
-    self->SetNativeDataProperty(ctx, Str(isolate, "src"),
-        [](v8::Local<v8::Name>, const v8::PropertyCallbackInfo<v8::Value>& info) {
-            v8::Local<v8::Value> v;
-            if (info.This()->Get(info.GetIsolate()->GetCurrentContext(),
-                Str(info.GetIsolate(), "__src")).ToLocal(&v) && !v->IsUndefined()) {
-                info.GetReturnValue().Set(v);
-            } else {
-                info.GetReturnValue().Set(Str(info.GetIsolate(), ""));
-            }
-        },
-        [](v8::Local<v8::Name>, v8::Local<v8::Value> value,
-           const v8::PropertyCallbackInfo<void>& info) {
-            v8::Isolate* iso = info.GetIsolate();
-            v8util::SetValue(iso, info.This(), "__src", value);
-            LoadImageFromSrc(iso, info.This(), ToStdString(iso, value));
-        }).Check();
+void ImageSrcSetter(const v8::FunctionCallbackInfo<v8::Value>& args)
+{
+    v8::Isolate* iso = args.GetIsolate();
+    v8::Local<v8::Value> value = args.Length() > 0 ? args[0] : v8::Undefined(iso).As<v8::Value>();
+    v8util::SetValue(iso, args.This(), "__src", value);
+    LoadImageFromSrc(iso, args.This(), ToStdString(iso, value));
+}
 
-    // decode(): 読み込み済みなら resolve、未読み込みでも resolve (簡易)
-    v8util::SetMethod(isolate, self, "decode",
-        [](const v8::FunctionCallbackInfo<v8::Value>& a) {
-            v8::Isolate* iso = a.GetIsolate();
-            auto r = v8::Promise::Resolver::New(iso->GetCurrentContext()).ToLocalChecked();
-            r->Resolve(iso->GetCurrentContext(), v8::Undefined(iso)).Check();
-            a.GetReturnValue().Set(r->GetPromise());
-        });
-
-    args.GetReturnValue().Set(self);
+// decode(): 読み込み済みなら resolve、未読み込みでも resolve (簡易)
+void ImageDecode(const v8::FunctionCallbackInfo<v8::Value>& args)
+{
+    v8::Isolate* iso = args.GetIsolate();
+    auto r = v8::Promise::Resolver::New(iso->GetCurrentContext()).ToLocalChecked();
+    r->Resolve(iso->GetCurrentContext(), v8::Undefined(iso)).Check();
+    args.GetReturnValue().Set(r->GetPromise());
 }
 
 // createImageBitmap(source) -> Promise<ImageBitmap>
@@ -394,7 +388,28 @@ void InstallImage(v8::Isolate* isolate, v8::Local<v8::Object> global, HostContex
         v8::FunctionTemplate::New(isolate, ImageConstructor);
     image_tmpl->SetClassName(Str(isolate, "Image"));
     // 内部フィールド0: デコード済み DecodedImage* (src セッターが設定)
-    image_tmpl->InstanceTemplate()->SetInternalFieldCount(1);
+    v8::Local<v8::ObjectTemplate> instance = image_tmpl->InstanceTemplate();
+    instance->SetInternalFieldCount(1);
+    // 読み込みで書き換わる値は、画像ごとの値として持たせる (読み込み完了時に上書きされる)
+    instance->Set(isolate, "complete", v8::False(isolate));
+    instance->Set(isolate, "width", v8::Integer::New(isolate, 0));
+    instance->Set(isolate, "height", v8::Integer::New(isolate, 0));
+    instance->Set(isolate, "naturalWidth", v8::Integer::New(isolate, 0));
+    instance->Set(isolate, "naturalHeight", v8::Integer::New(isolate, 0));
+
+    // 変わらない値・メソッド・src の読み書きは prototype に置き、全画像で共有する
+    v8::Local<v8::ObjectTemplate> proto = image_tmpl->PrototypeTemplate();
+    proto->Set(isolate, "__isImageElement", v8::True(isolate));
+    proto->Set(isolate, "tagName", Str(isolate, "IMG"));
+    proto->Set(isolate, "localName", Str(isolate, "img"));
+    InstallEventTargetTemplate(isolate, proto);   // addEventListener("load"/"error")
+    proto->Set(isolate, "decode", v8::FunctionTemplate::New(isolate, ImageDecode));
+    // src の読み書きは Image で作ったものだけが受け付ける (内部フィールドを持たない
+    // オブジェクトに読み込み結果を書き込まないよう、受け手を Signature で確かめる)
+    v8::Local<v8::Signature> signature = v8::Signature::New(isolate, image_tmpl);
+    proto->SetAccessorProperty(Str(isolate, "src"),
+        v8::FunctionTemplate::New(isolate, ImageSrcGetter, v8::Local<v8::Value>(), signature),
+        v8::FunctionTemplate::New(isolate, ImageSrcSetter, v8::Local<v8::Value>(), signature));
     global->Set(ctx, Str(isolate, "Image"),
                 image_tmpl->GetFunction(ctx).ToLocalChecked()).Check();
 

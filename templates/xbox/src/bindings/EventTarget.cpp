@@ -87,6 +87,13 @@ void InstallEventTarget(v8::Isolate* isolate, v8::Local<v8::Object> target)
     SetMethod(isolate, target, "dispatchEvent", DispatchEventJS);
 }
 
+void InstallEventTargetTemplate(v8::Isolate* isolate, v8::Local<v8::ObjectTemplate> proto)
+{
+    proto->Set(isolate, "addEventListener", v8::FunctionTemplate::New(isolate, AddEventListener));
+    proto->Set(isolate, "removeEventListener", v8::FunctionTemplate::New(isolate, RemoveEventListener));
+    proto->Set(isolate, "dispatchEvent", v8::FunctionTemplate::New(isolate, DispatchEventJS));
+}
+
 void DispatchEvent(v8::Isolate* isolate, v8::Local<v8::Object> target,
                    v8::Local<v8::Object> event)
 {

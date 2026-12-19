@@ -12,6 +12,9 @@
 //   - complete: work 完了後、Submit を呼んだスレッドの Pump() から実行される。V8 可。
 //               (v8::Global を捕捉してよい。Pump は isolate/コンテキストスコープ外で
 //                呼ばれるため、complete 側で HandleScope/Context::Scope を張ること)
+//   - Submit / Pump は排他が空くのを待たない。空いていなければ、Submit は依頼を呼んだ
+//               スレッドの手元に溜めて次の Submit / Pump で積み、Pump は次の呼び出しに回す。
+//               (依頼するスレッドは定期的に Pump を呼ぶこと)
 //   - Shutdown: 全スレッドを join し、未実行の work / complete を破棄する。
 //               捕捉された v8::Global の破棄があるため Isolate 破棄前に呼ぶこと。
 #pragma once

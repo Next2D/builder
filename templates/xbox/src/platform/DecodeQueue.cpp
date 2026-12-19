@@ -90,20 +90,61 @@ Queue& Q()
     return q;
 }
 
+// 排他が空いていなかったときに、依頼したスレッドの手元に溜めておく依頼 (スレッドごと)。
+//
+// 依頼するスレッド (メインや worker) は、排他が空くのを待たない。プールのスレッドは
+// 排他を持つ時間こそ短いが、持ったまま優先度の高いスレッドに割り込まれることがある
+// (実機では、プールのスレッドが描画のスレッドとコアを分け合い、描画の 1 回分の数 ms の間
+// 止まる)。その間に待つと、メインのフレームがそのまま止まる (img.src の設定で最大 9 ms)。
+// 溜めた依頼は、次の Submit か Pump で排他が取れたときに、順番どおりに積む。
+thread_local std::deque<Job> t_staged;
+
+// 排他を持った状態で呼ぶ。手元に溜めた依頼を積み、積んだ数を返す
+size_t FlushStagedLocked(Queue& q)
+{
+    const size_t count = t_staged.size();
+    if (count == 0) {
+        return 0;
+    }
+    q.EnsureThreads();
+    for (Job& job : t_staged) {
+        q.pending.push_back(std::move(job));
+    }
+    t_staged.clear();
+    return count;
+}
+
+void NotifyAdded(Queue& q, size_t count)
+{
+    if (count == 1) {
+        q.cv.notify_one();
+    } else if (count > 1) {
+        q.cv.notify_all();
+    }
+}
+
 } // namespace
 
 void Submit(std::function<void()> work, std::function<void()> complete)
 {
     Queue& q = Q();
+    t_staged.push_back({std::move(work), std::move(complete), std::this_thread::get_id()});
+    size_t added = 0;
     {
-        std::lock_guard<std::mutex> lock(q.mutex);
-        if (q.stop) {
-            return;   // Shutdown 後の Submit は破棄 (終了処理中のロード要求)
+        std::unique_lock<std::mutex> lock(q.mutex, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            return;   // 待たずに手元に溜めておく (次の Submit か Pump で積む)
         }
-        q.EnsureThreads();
-        q.pending.push_back({std::move(work), std::move(complete), std::this_thread::get_id()});
+        if (q.stop) {
+            // Shutdown 後の Submit は破棄 (終了処理中のロード要求)。
+            // complete は v8::Global を持つことがあるので、排他を放してから破棄する
+            lock.unlock();
+            t_staged.clear();
+            return;
+        }
+        added = FlushStagedLocked(q);
     }
-    q.cv.notify_one();
+    NotifyAdded(q, added);
 }
 
 void Pump()
@@ -112,8 +153,17 @@ void Pump()
     // complete は V8 に触れるので、依頼したスレッド (その isolate を動かしているスレッド) の分だけ実行する
     const std::thread::id self = std::this_thread::get_id();
     std::deque<std::function<void()>> ready;
+    size_t added = 0;
     {
-        std::lock_guard<std::mutex> lock(q.mutex);
+        // ここでも排他を待たない。取れなければ、終わったものの受け取りと溜めた依頼を積むのは
+        // 次の Pump (次のフレーム) に回す
+        std::unique_lock<std::mutex> lock(q.mutex, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            return;
+        }
+        if (!q.stop) {
+            added = FlushStagedLocked(q);
+        }
         for (auto it = q.done.begin(); it != q.done.end();) {
             if (it->owner == self) {
                 ready.push_back(std::move(it->complete));
@@ -123,6 +173,7 @@ void Pump()
             }
         }
     }
+    NotifyAdded(q, added);
     for (auto& complete : ready) {
         if (complete) {
             complete();
@@ -134,7 +185,8 @@ void DropForThisThread()
 {
     Queue& q = Q();
     const std::thread::id self = std::this_thread::get_id();
-    std::deque<Job> dropped_pending;
+    std::deque<Job> dropped_pending = std::move(t_staged);   // まだ積んでいない、手元に溜めた依頼
+    t_staged.clear();
     std::deque<Done> dropped_done;
     {
         std::lock_guard<std::mutex> lock(q.mutex);
@@ -174,6 +226,8 @@ void Shutdown()
     q.threads.clear();
     // 未実行の work / complete を破棄する。complete は v8::Global を捕捉して
     // いるため、この関数は Isolate 破棄前に呼ばれる必要がある (main.cpp の後始末順)。
+    // 呼び出したスレッド (メイン) が手元に溜めた、まだ積んでいない依頼も同じ理由で破棄する。
+    t_staged.clear();
     std::lock_guard<std::mutex> lock(q.mutex);
     q.pending.clear();
     q.done.clear();

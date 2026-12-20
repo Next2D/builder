@@ -145,6 +145,15 @@ void V8Runtime::InitializeProcess(const char* exec_path)
     //   インタプリタだけで動く開発機では 1 回 0.3 秒ほど)。このフラグを与えると、上限はこの値より
     //   下がらない (ResourceConstraints の初期値の指定では、最初の GC の後に上限が下がる)。
     v8::V8::SetFlagsFromString(kInitialOldSpaceFlag);
+    // - --external-memory-accounted-in-global-limit: JS の外のメモリ (ArrayBuffer の中身など) を、
+    //   JS ヒープと合わせた全体の上限の中で数える。既定では、前回の全体の GC から JS の外のメモリが
+    //   64 MiB 増えるたびに全体の GC を始め、その後は 128 KiB 増えるたびに GC の作業をその場で進める。
+    //   画像を次々と読み込むアプリ (読み込んだ画像の画素を ArrayBuffer で持つ) では、これが数秒おきの
+    //   全体の GC になる (開発機で約 4 秒に 1 回、1 回 40〜85 ms。ArrayBuffer を作る getImageData の
+    //   中で GC の作業が 55 ms 進んだこともあった)。このフラグで、全体の GC は約 7.5 秒に 1 回になり、
+    //   getImageData の中での止まりは無くなった (最大 2.8 ms)。JS の外のメモリの最大は変わらなかった。
+    //   JS の外のメモリが急に増えるときの回収は、埋め込み側が NEXT2D_HOST_EXTERNAL_GC_MB で促せる。
+    v8::V8::SetFlagsFromString("--external-memory-accounted-in-global-limit");
     // 開発用: 環境変数 NEXT2D_V8_FLAGS で追加のフラグを渡せる (空白区切り。調整の効果を測るため)。
     // --jitless より後に渡すので、JIT を有効にするフラグを書いても実行可能メモリが要る環境では動かない。
     if (const char* extra = std::getenv("NEXT2D_V8_FLAGS")) {

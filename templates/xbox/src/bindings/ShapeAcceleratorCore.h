@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace next2d::shape {
@@ -395,12 +396,11 @@ inline uint32_t HashFloat32(const float* data, size_t length)
     return ((hash >> 8) ^ (hash & 0xffu)) & 0xffffffu;
 }
 
-// ---- 線 (WebGL 版) -----------------------------------------------------------------
+// ---- 線 (WebGL 版と WebGPU 版で共通) ---------------------------------------------------
 // player は線を「線の外周をなぞる経路 (区間ごとの四角形、つなぎ目、端)」に変換してから、塗りと
 // 同じ方法でメッシュにする。ここでは経路を外周の経路に置き換えるところまでを行い、メッシュは
-// FillMesh で作る。計算の順序は player の JavaScript (Mesh/usecase/MeshGenerateStrokeOutlineUseCase
-// と、そこから呼ばれる処理) と同じ。
-// 丸いつなぎ目・丸い端の三角関数 (atan2 / cos / sin) と、曲線の分割数を決める acos は、C++ の
+// FillMesh で作る。計算の順序は player の JavaScript (render-queue の StrokeOutline) と同じ。
+// 丸いつなぎ目・丸い端の三角関数 (atan2 / cos / sin) と、分割数を決める acos は、C++ の
 // 標準ライブラリの実装を使う。JavaScript エンジンの実装とは最後の桁が違うことがあるが、メッシュは
 // 32 ビットへ丸めて持つので、ほぼすべての頂点が同じ値になる。
 
@@ -411,35 +411,11 @@ constexpr int kStrokeSegmentCount = 1 << kStrokeSplitCount;
 constexpr double kStrokeTolerance = 0.05;
 constexpr double kStrokeEpsilon = 0.0001;
 constexpr double kStrokePi = 3.141592653589793;   // JavaScript の Math.PI
-
-// JavaScript の Math.hypot(x, y) と同じ計算 (大きい方で割ってから 2 乗を足す。V8 の実装と同じ順序)
-inline double JsHypot(double x, double y)
-{
-    const bool nan = x != x || y != y;
-    const double ax = x != x ? 0.0 : std::fabs(x);
-    const double ay = y != y ? 0.0 : std::fabs(y);
-    const double max = ax > ay ? ax : ay;
-    if (max == std::numeric_limits<double>::infinity()) {
-        return max;
-    }
-    if (nan) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    if (max == 0) {
-        return 0.0;
-    }
-    double sum = 0.0;
-    double compensation = 0.0;
-    const double values[2] = { ax, ay };
-    for (int idx = 0; idx < 2; ++idx) {
-        const double n = values[idx] / max;
-        const double summand = n * n - compensation;
-        const double preliminary = sum + summand;
-        compensation = (preliminary - sum) - summand;
-        sum = preliminary;
-    }
-    return std::sqrt(sum) * max;
-}
+constexpr double kStrokeArcTolerance = 0.1;       // 円弧を直線でつなぐときの誤差の上限 (ピクセル)
+constexpr int kStrokeMinArcSegments = 8;
+constexpr int kStrokeMaxArcSegments = 128;
+constexpr double kStrokeMinGap = 0.5;             // これより小さい隙間には、つなぎ目の形を付けない (ピクセル)
+constexpr double kStrokeStrip = 0.05;             // 隙間をふさぐ帯の、幅の半分 (ピクセル)
 
 inline void PushPathPoint(Path& path, double x, double y, double control)
 {
@@ -448,14 +424,14 @@ inline void PushPathPoint(Path& path, double x, double y, double control)
     path.push_back(control);
 }
 
-// 直線の区間を、太さの分だけ両側へずらした四角形にする
+// 直線の区間を、太さの分だけ両側へずらした四角形にする (長さ 0 の直線は、太さ 0 の四角形になる)
 inline void StrokeLineRectangle(double sx, double sy, double ex, double ey, double thickness, Path& out)
 {
     const double vx = ex - sx;
     const double vy = ey - sy;
     const double magnitude = std::sqrt(vx * vx + vy * vy);
-    const double nx = -(vy / magnitude) * thickness;
-    const double ny = vx / magnitude * thickness;
+    const double nx = magnitude == 0 ? 0.0 : -(vy / magnitude) * thickness;
+    const double ny = magnitude == 0 ? 0.0 : vx / magnitude * thickness;
     PushPathPoint(out, sx + nx, sy + ny, 0.0);
     PushPathPoint(out, ex + nx, ey + ny, 0.0);
     PushPathPoint(out, ex - nx, ey - ny, 0.0);
@@ -524,11 +500,9 @@ inline int StrokeSplitCount(double x0, double y0, double x1, double y1, double x
 }
 
 // 曲線の区間を、太さの分だけ両側へずらした輪郭にする (左側を順に、右側を逆順にたどる)。
-// join_previous: 右側の各区間の始点に、その区間の t = 0 の点ではなく、前の区間の t = 1 の点を使う
-// (WebGPU 版の規則。同じ位置だが、計算に使う区間が違うので最後の桁が変わりうる)
+// 右側の各区間の始点には、前の区間の終点を使う (区間の間に隙間ができないように)
 inline void StrokeCurveRectangle(double sx, double sy, double cx, double cy, double ex, double ey,
-                                 double thickness, double pixel_scale, Path& out,
-                                 bool join_previous = false)
+                                 double thickness, double pixel_scale, Path& out)
 {
     const int split_count = StrokeSplitCount(sx, sy, cx, cy, ex, ey, thickness, pixel_scale);
 
@@ -586,13 +560,11 @@ inline void StrokeCurveRectangle(double sx, double sy, double cx, double cy, dou
         PushPathPoint(out, control[0], control[1], 1.0);
         PushPathPoint(out, point[0], point[1], 0.0);
 
-        if (!join_previous || idx == 0) {
+        if (idx == 0) {
             StrokeOffsetPoint(0, x0, y0, x1, y1, x2, y2, -thickness, right + source);
         }
         StrokeOffsetPoint(0.5, x0, y0, x1, y1, x2, y2, -thickness, right + source + 2);
-        if (join_previous || idx == count - 1) {
-            StrokeOffsetPoint(1, x0, y0, x1, y1, x2, y2, -thickness, right + source + 4);
-        }
+        StrokeOffsetPoint(1, x0, y0, x1, y1, x2, y2, -thickness, right + source + 4);
     }
 
     const int last = (count - 1) * 6;
@@ -600,7 +572,7 @@ inline void StrokeCurveRectangle(double sx, double sy, double cx, double cy, dou
     for (int idx = count - 1; idx >= 0; --idx) {
         const int source = idx * 6;
         PushPathPoint(out, right[source + 2], right[source + 3], 1.0);
-        if (join_previous && idx > 0) {
+        if (idx > 0) {
             PushPathPoint(out, right[source - 2], right[source - 1], 0.0);
         } else {
             PushPathPoint(out, right[source], right[source + 1], 0.0);
@@ -608,244 +580,118 @@ inline void StrokeCurveRectangle(double sx, double sy, double cx, double cy, dou
     }
 }
 
-// 輪郭の点 (制御点を除く) のうち、(x, y) からの距離が r のものを (x, y) の並びで集める
-inline void StrokeFindOverlapping(double x, double y, double r, const Path& path, std::vector<double>& out)
+// 円弧をいくつの直線に分けるか (画面上の誤差が kStrokeArcTolerance ピクセルに収まる数)
+inline int StrokeArcSegments(double r, double angle, double pixel_scale)
 {
-    out.clear();
-    for (size_t idx = 0; idx + 2 < path.size(); idx += 3) {
-        if (path[idx + 2] != 0.0) {
-            continue;
-        }
-        const double dx = path[idx];
-        const double dy = path[idx + 1];
-        const double distance = std::sqrt((dx - x) * (dx - x) + (dy - y) * (dy - y));
-        if (std::fabs(distance - r) > kStrokeEpsilon) {
-            continue;
-        }
-        out.push_back(dx);
-        out.push_back(dy);
+    const double radius = std::fabs(r) * pixel_scale;
+    if (!(radius > kStrokeArcTolerance)) {
+        return kStrokeMinArcSegments;
     }
+    const double count = std::ceil(
+        std::fabs(angle) / (2 * std::acos(1 - kStrokeArcTolerance / radius)));
+    if (!(count > kStrokeMinArcSegments)) {
+        return kStrokeMinArcSegments;
+    }
+    return count < kStrokeMaxArcSegments ? static_cast<int>(count) : kStrokeMaxArcSegments;
 }
 
-// points のうち、輪郭 rectangle の外にある最初の点を返す (すべて内側なら false)。
-// player は canvas の isPointInPath で判定するので、実行環境の canvas の実装 (RasterCore.h の
-// FlattenQuadratic と PointInPath) と同じ計算をする: 曲線は 12 本の直線に分け、巻き数で判定する。
-inline bool StrokeFirstPointOutside(const std::vector<double>& points, const Path& rectangle,
-                                    std::vector<double>& polygon, double* out)
+// つなぎ目の形を、入る向き (in) と出る向き (out) から直接求める。向きが決まらなければ false。
+// 頂点の並ぶ向きは線の外周と揃える (逆だと、重なった所が打ち消し合って穴になる)
+inline bool StrokeJoinPath(double x, double y, double in_x, double in_y, double out_x, double out_y,
+                           double r, double pixel_scale, int joints, double miter_limit, Path& out)
 {
-    polygon.clear();
-    const size_t size = rectangle.size();
-    auto value = [&](size_t index) { return index < size ? rectangle[index] : 0.0; };
-    polygon.push_back(value(0));
-    polygon.push_back(value(1));
-    for (size_t idx = 3; idx < size; idx += 3) {
-        if (value(idx + 2) != 0.0) {
-            const double p0x = polygon[polygon.size() - 2];
-            const double p0y = polygon[polygon.size() - 1];
-            const double p1x = value(idx);
-            const double p1y = value(idx + 1);
-            const double p2x = value(idx + 3);
-            const double p2y = value(idx + 4);
-            for (int step = 1; step <= 12; ++step) {
-                const double t = static_cast<double>(step) / 12;
-                const double u = 1 - t;
-                polygon.push_back(u * u * p0x + 2 * u * t * p1x + t * t * p2x);
-                polygon.push_back(u * u * p0y + 2 * u * t * p1y + t * t * p2y);
+    const double in_length = std::sqrt(in_x * in_x + in_y * in_y);
+    const double out_length = std::sqrt(out_x * out_x + out_y * out_y);
+    if (!(in_length > 0) || !(out_length > 0)) {
+        return false;
+    }
+
+    const double ax = in_x / in_length;
+    const double ay = in_y / in_length;
+    const double bx = out_x / out_length;
+    const double by = out_y / out_length;
+    const double cross = ax * by - ay * bx;
+    const double dot = ax * bx + ay * by;
+
+    // 折れた角の外側にある、2 つの線の角
+    const double side = cross < 0 ? r : -r;
+    const double px = -ay * side;
+    const double py = ax * side;
+    const double qx = -by * side;
+    const double qy = bx * side;
+
+    const double gap_x = qx - px;
+    const double gap_y = qy - py;
+    if (std::sqrt(gap_x * gap_x + gap_y * gap_y) * pixel_scale < kStrokeMinGap) {
+        if (!(pixel_scale > 0)) {
+            return false;
+        }
+        // 線の幅いっぱいの細い帯。並ぶ線の縁が丸めでずれても、隙間が見えないようにする
+        const double h = kStrokeStrip / pixel_scale;
+        const double nx = (px + qx) / 2;
+        const double ny = (py + qy) / 2;
+        const double tx = (ax + bx) / 2 * h;
+        const double ty = (ay + by) / 2 * h;
+        PushPathPoint(out, x + px - ax * h, y + py - ay * h, 0.0);
+        PushPathPoint(out, x + qx + bx * h, y + qy + by * h, 0.0);
+        PushPathPoint(out, x - nx + tx, y - ny + ty, 0.0);
+        PushPathPoint(out, x - nx - tx, y - ny - ty, 0.0);
+    } else {
+        PushPathPoint(out, x, y, 0.0);
+        PushPathPoint(out, x + px, y + py, 0.0);
+        if (joints == 2) {
+            const double angle = std::atan2(cross, dot);
+            const int segment = StrokeArcSegments(r, angle, pixel_scale);
+            const double step = angle / segment;
+            for (int idx = 1; idx < segment; ++idx) {
+                const double c = std::cos(step * idx);
+                const double s = std::sin(step * idx);
+                PushPathPoint(out, x + px * c - py * s, y + px * s + py * c, 0.0);
             }
-            idx += 3;
-        } else {
-            polygon.push_back(value(idx));
-            polygon.push_back(value(idx + 1));
-        }
-    }
-
-    const size_t count = polygon.size() / 2;
-    for (size_t idx = 0; idx + 1 < points.size(); idx += 2) {
-        const double px = points[idx];
-        const double py = points[idx + 1];
-        int wind = 0;
-        if (count >= 2) {
-            for (size_t i = 0; i < count; ++i) {
-                const size_t j = (i + 1) % count;
-                const double ax = polygon[i * 2], ay = polygon[i * 2 + 1];
-                const double bx = polygon[j * 2], by = polygon[j * 2 + 1];
-                if ((ay <= py && by > py) || (by <= py && ay > py)) {
-                    const double t = (py - ay) / (by - ay);
-                    const double cross = ax + t * (bx - ax);
-                    if (cross > px) {
-                        wind += ay < by ? 1 : -1;
-                    }
-                }
+        } else if (joints == 1 && dot > -1) {
+            // 先端までの長さと線の太さの比が上限を超えたら、bevel にする
+            const double scale = 1 / (1 + dot);
+            if (2 * scale <= miter_limit * miter_limit) {
+                PushPathPoint(out, x + (px + qx) * scale, y + (py + qy) * scale, 0.0);
             }
         }
-        if (wind != 0) {
-            continue;
+        PushPathPoint(out, x + qx, y + qy, 0.0);
+    }
+
+    // 折れる向きによっては、先頭の点を残して逆順にする
+    if (!(cross < 0)) {
+        for (size_t low = 3, high = out.size() - 3; low < high; low += 3, high -= 3) {
+            std::swap(out[low], out[high]);
+            std::swap(out[low + 1], out[high + 1]);
         }
-        out[0] = px;
-        out[1] = py;
-        return true;
-    }
-    return false;
-}
-
-// JavaScript の a[i] === b[j] (どちらも範囲の外なら等しい)
-inline bool StrokeSameValue(const std::vector<double>& a, size_t i, const std::vector<double>& b, size_t j)
-{
-    const bool has_a = i < a.size();
-    const bool has_b = j < b.size();
-    if (!has_a || !has_b) {
-        return has_a == has_b;
-    }
-    return a[i] == b[j];
-}
-
-// つなぎ目の計算で使い回す作業領域
-struct StrokeWork {
-    std::vector<double> points_a;
-    std::vector<double> points_b;
-    std::vector<double> polygon;
-    // WebGPU 版の規則でつなぎ目を作る (曲線どうしでも作る。丸いつなぎ目を角度で省かない)
-    bool webgpu_rules = false;
-};
-
-// つなぎ目を作る 2 つの輪郭から、互いの外側にある点を 1 つずつ探す。つなぎ目が要らなければ false
-inline bool StrokeJoinPoints(double x, double y, double r, const std::vector<Path>& rectangles,
-                             bool is_last, bool skip_parallel, StrokeWork& work,
-                             double* point_a, double* point_b)
-{
-    const size_t index_a = is_last ? 0 : rectangles.size() - 1;
-    const size_t index_b = is_last ? rectangles.size() - 1 : rectangles.size() - 2;
-    const Path& rect_a = rectangles[index_a];
-    const Path& rect_b = rectangles[index_b];
-
-    // 曲線の輪郭どうしはなめらかにつながっているので、つなぎ目は要らない (WebGL 版の規則)
-    if (!work.webgpu_rules && rect_a.size() > 15 && rect_b.size() > 15) {
-        return false;
-    }
-
-    StrokeFindOverlapping(x, y, r, rect_a, work.points_a);
-    StrokeFindOverlapping(x, y, r, rect_b, work.points_b);
-
-    // 平行なら要らない
-    if (skip_parallel
-        && ((StrokeSameValue(work.points_a, 0, work.points_b, 0)
-                && StrokeSameValue(work.points_a, 1, work.points_b, 1))
-            || (StrokeSameValue(work.points_a, 0, work.points_b, 2)
-                && StrokeSameValue(work.points_a, 1, work.points_b, 3)))
-    ) {
-        return false;
-    }
-
-    if (!StrokeFirstPointOutside(work.points_a, rect_b, work.polygon, point_a)) {
-        return false;
-    }
-    if (!StrokeFirstPointOutside(work.points_b, rect_a, work.polygon, point_b)) {
-        return false;
     }
     return true;
 }
 
-// つなぎ目の経路を、最後の輪郭の手前へ入れる
-inline void StrokeInsertJoin(std::vector<Path>& rectangles, Path&& join)
+// つなぎ目を、最後の輪郭の手前へ入れる。prev / index / next は、つなぎ目へ入る線分の最後から
+// 2 番目の点 (曲線なら制御点)、つなぎ目の点、つなぎ目から出る線分の 2 番目の点の位置
+inline void StrokeAddJoin(const Path& v, size_t prev, size_t index, size_t next, double r,
+                          double pixel_scale, int joints, double miter_limit,
+                          std::vector<Path>& rectangles)
 {
-    rectangles.insert(rectangles.end() - 1, std::move(join));
-}
+    const double x = v[index];
+    const double y = v[index + 1];
 
-inline void StrokeBevelJoin(double x, double y, double r, std::vector<Path>& rectangles,
-                            bool is_last, StrokeWork& work)
-{
-    double a[2];
-    double b[2];
-    if (!StrokeJoinPoints(x, y, r, rectangles, is_last, true, work, a, b)) {
-        return;
+    // 同じ点が続いていれば、違う点まで戻って向きを決める (曲線の制御点が端と重なる場合も同じ)
+    size_t from = prev;
+    while (from >= 3 && v[from] == x && v[from + 1] == y) {
+        from -= 3;
     }
-    Path join;
-    PushPathPoint(join, x, y, 0.0);
-    PushPathPoint(join, a[0], a[1], 0.0);
-    PushPathPoint(join, b[0], b[1], 0.0);
-    PushPathPoint(join, x, y, 0.0);
-    StrokeInsertJoin(rectangles, std::move(join));
-}
-
-inline void StrokeMiterJoin(double sx, double sy, double ex, double ey, double px, double py,
-                            double r, std::vector<Path>& rectangles, bool is_last, StrokeWork& work)
-{
-    double a[2];
-    double b[2];
-    if (!StrokeJoinPoints(sx, sy, r, rectangles, is_last, true, work, a, b)) {
-        return;
+    size_t to = next;
+    if (v[next + 2] != 0.0 && v[to] == x && v[to + 1] == y) {
+        to += 3;
     }
-
-    // 外側の 2 点を、それぞれの線の方向へ延ばした交点を求める
-    const double a_vx = ex - sx;
-    const double a_vy = ey - sy;
-    const double length_a = JsHypot(a_vx, a_vy);
-    const double d1x = a_vx / length_a;
-    const double d1y = a_vy / length_a;
-
-    const double b_vx = px - sx;
-    const double b_vy = py - sy;
-    const double length_b = JsHypot(b_vx, b_vy);
-    const double d2x = b_vx / length_b;
-    const double d2y = b_vy / length_b;
 
     Path join;
-    const double denom = d1x * d2y - d1y * d2x;
-    if (denom == 0) {
-        PushPathPoint(join, sx, sy, 0.0);
-        PushPathPoint(join, a[0], a[1], 0.0);
-        PushPathPoint(join, b[0], b[1], 0.0);
-        StrokeInsertJoin(rectangles, std::move(join));
-        return;
+    if (StrokeJoinPath(x, y, x - v[from], y - v[from + 1], v[to] - x, v[to + 1] - y,
+                       r, pixel_scale, joints, miter_limit, join)) {
+        rectangles.insert(rectangles.end() - 1, std::move(join));
     }
-
-    const double t = ((b[0] - a[0]) * d2y - (b[1] - a[1]) * d2x) / denom;
-    const double ix = a[0] + t * d1x;
-    const double iy = a[1] + t * d1y;
-    PushPathPoint(join, sx, sy, 0.0);
-    PushPathPoint(join, a[0], a[1], 0.0);
-    PushPathPoint(join, ix, iy, 0.0);
-    PushPathPoint(join, sx, sy, 0.0);
-    PushPathPoint(join, b[0], b[1], 0.0);
-    PushPathPoint(join, ix, iy, 0.0);
-    StrokeInsertJoin(rectangles, std::move(join));
-}
-
-inline void StrokeRoundJoin(double x, double y, double r, std::vector<Path>& rectangles,
-                            bool is_last, StrokeWork& work)
-{
-    double a[2];
-    double b[2];
-    if (!StrokeJoinPoints(x, y, r, rectangles, is_last, false, work, a, b)) {
-        return;
-    }
-
-    const double angle_a = std::atan2(a[1] - y, a[0] - x);
-    const double angle_b = std::atan2(b[1] - y, b[0] - x);
-
-    // 角度の差を -180 度から 180 度の範囲にする
-    double angle_diff = angle_b - angle_a;
-    if (angle_diff > kStrokePi) {
-        angle_diff -= 2 * kStrokePi;
-    } else if (angle_diff < -kStrokePi) {
-        angle_diff += 2 * kStrokePi;
-    }
-
-    // 差が小さいとき、180 度に近いときは作らない (WebGL 版の規則)
-    const double abs_diff = std::fabs(angle_diff);
-    if (!work.webgpu_rules && (abs_diff < 0.1 || abs_diff > kStrokePi - 0.1)) {
-        return;
-    }
-
-    const int segment = 8;
-    const double step = angle_diff / segment;
-    Path join;
-    PushPathPoint(join, x, y, 0.0);
-    for (int idx = 0; idx <= segment; ++idx) {
-        const double angle = angle_a + idx * step;
-        PushPathPoint(join, x + r * std::cos(angle), y + r * std::sin(angle), 0.0);
-    }
-    StrokeInsertJoin(rectangles, std::move(join));
 }
 
 // 経路の端の点と、その隣の点 (端の向きを決める)
@@ -861,7 +707,7 @@ inline void StrokeCapEnds(const Path& v, int end, double* sx, double* sy, double
     }
 }
 
-inline void StrokeRoundCap(const Path& v, double r, std::vector<Path>& rectangles)
+inline void StrokeRoundCap(const Path& v, double r, double pixel_scale, std::vector<Path>& rectangles)
 {
     for (int end = 0; end < 2; ++end) {
         double sx, sy, ex, ey;
@@ -871,7 +717,7 @@ inline void StrokeRoundCap(const Path& v, double r, std::vector<Path>& rectangle
         const double start_angle = angle_to_end + kStrokePi / 2;
         const double end_angle = angle_to_end - kStrokePi / 2;
 
-        const int segments = 16;
+        const int segments = StrokeArcSegments(r, kStrokePi, pixel_scale);
         const double step = (end_angle - start_angle) / segments;
         Path points;
         for (int idx = 0; idx <= segments; ++idx) {
@@ -900,18 +746,19 @@ inline void StrokeSquareCap(const Path& v, double r, std::vector<Path>& rectangl
         }
         const double ux = dx / length;
         const double uy = dy / length;
-        const double cxn = sx + r * ux;
-        const double cyn = sy + r * uy;
+        // 線の太さの半分 (r) だけ外へ伸ばした先
+        const double ox = sx + r * ux;
+        const double oy = sy + r * uy;
         const double vx = -uy;
         const double vy = ux;
 
         Path points;
-        PushPathPoint(points, cxn + r * ux + r * vx, cyn + r * uy + r * vy, 0.0);
-        PushPathPoint(points, cxn + r * ux - r * vx, cyn + r * uy - r * vy, 0.0);
-        PushPathPoint(points, cxn - r * ux - r * vx, cyn - r * uy - r * vy, 0.0);
-        PushPathPoint(points, cxn + r * ux + r * vx, cyn + r * uy + r * vy, 0.0);
-        PushPathPoint(points, cxn - r * ux - r * vx, cyn - r * uy - r * vy, 0.0);
-        PushPathPoint(points, cxn - r * ux + r * vx, cyn - r * uy + r * vy, 0.0);
+        PushPathPoint(points, ox + r * vx, oy + r * vy, 0.0);
+        PushPathPoint(points, ox - r * vx, oy - r * vy, 0.0);
+        PushPathPoint(points, sx - r * vx, sy - r * vy, 0.0);
+        PushPathPoint(points, ox + r * vx, oy + r * vy, 0.0);
+        PushPathPoint(points, sx - r * vx, sy - r * vy, 0.0);
+        PushPathPoint(points, sx + r * vx, sy + r * vy, 0.0);
         if (end == 0) {
             rectangles.insert(rectangles.begin(), std::move(points));
         } else {
@@ -923,7 +770,7 @@ inline void StrokeSquareCap(const Path& v, double r, std::vector<Path>& rectangl
 // 経路 1 本の線の外周を、塗りと同じ形式の経路の並びにして out の末尾へ足す。
 // joints: 0 = bevel / 1 = miter / 2 = round、caps: 1 = round / 2 = square (ほかは何も足さない)
 inline void StrokeOutline(const Path& v, double thickness, int joints, int caps, double pixel_scale,
-                          StrokeWork& work, std::vector<Path>& out)
+                          double miter_limit, std::vector<Path>& out)
 {
     const size_t size = v.size();
     if (size < 6) {
@@ -945,8 +792,9 @@ inline void StrokeOutline(const Path& v, double thickness, int joints, int caps,
             continue;
         }
 
+        const bool is_curve = v[idx - 1] != 0.0;
         rectangles.emplace_back();
-        if (v[idx - 1] != 0.0) {
+        if (is_curve) {
             StrokeCurveRectangle(start_x, start_y, control_x, control_y, x, y,
                                  thickness, pixel_scale, rectangles.back());
         } else {
@@ -954,14 +802,10 @@ inline void StrokeOutline(const Path& v, double thickness, int joints, int caps,
         }
 
         if (rectangles.size() > 1) {
-            if (joints == 0) {
-                StrokeBevelJoin(start_x, start_y, thickness, rectangles, false, work);
-            } else if (joints == 1) {
-                StrokeMiterJoin(start_x, start_y, x, y, v[idx - 6], v[idx - 5],
-                                thickness, rectangles, false, work);
-            } else if (joints == 2) {
-                StrokeRoundJoin(start_x, start_y, thickness, rectangles, false, work);
-            }
+            // この線分の始点 (曲線なら、間に制御点がある)
+            const size_t start = is_curve ? idx - 6 : idx - 3;
+            StrokeAddJoin(v, start - 3, start, start + 3,
+                          thickness, pixel_scale, joints, miter_limit, rectangles);
         }
 
         start_x = x;
@@ -969,27 +813,17 @@ inline void StrokeOutline(const Path& v, double thickness, int joints, int caps,
     }
 
     // 始点と終点がつながっていれば、そこにもつなぎ目を作る。つながっていなければ端を作る
-    const double closed_start_x = v[0];
-    const double closed_start_y = v[1];
-    const double closed_end_x = v[size - 3];
-    const double closed_end_y = v[size - 2];
-    const bool is_closed = std::fabs(closed_start_x - closed_end_x) < kStrokeEpsilon
-        && std::fabs(closed_start_y - closed_end_y) < kStrokeEpsilon
-        && rectangles.size() > 1;
-
-    if (is_closed) {
-        if (joints == 0) {
-            StrokeBevelJoin(closed_start_x, closed_start_y, thickness, rectangles, true, work);
-        } else if (joints == 1) {
-            StrokeMiterJoin(closed_start_x, closed_start_y, v[3], v[4], v[size - 6], v[size - 5],
-                            thickness, rectangles, true, work);
-        } else if (joints == 2) {
-            StrokeRoundJoin(closed_start_x, closed_start_y, thickness, rectangles, true, work);
+    if (rectangles.size() > 1
+        && std::fabs(v[0] - v[size - 3]) < kStrokeEpsilon
+        && std::fabs(v[1] - v[size - 2]) < kStrokeEpsilon
+    ) {
+        StrokeAddJoin(v, size - 6, 0, 3, thickness, pixel_scale, joints, miter_limit, rectangles);
+    } else if (!rectangles.empty()) {
+        if (caps == 1) {
+            StrokeRoundCap(v, thickness, pixel_scale, rectangles);
+        } else if (caps == 2) {
+            StrokeSquareCap(v, thickness, rectangles);
         }
-    } else if (caps == 1) {
-        StrokeRoundCap(v, thickness, rectangles);
-    } else if (caps == 2) {
-        StrokeSquareCap(v, thickness, rectangles);
     }
 
     for (Path& rectangle : rectangles) {
@@ -1000,14 +834,15 @@ inline void StrokeOutline(const Path& v, double thickness, int joints, int caps,
 // いまの経路を線の外周の経路に置き換え、それを塗りのメッシュにしたときの要素数を返す
 // (0 なら描く線が無い)。続けて FillMesh を呼ぶと、線のメッシュが得られる。
 // thickness は線の太さの半分。pixel_scale は座標 1 単位が画面上で何ピクセルになるか。
-inline size_t StrokeSize(PathState& s, double thickness, int joints, int caps, double pixel_scale)
+// miter_limit を超えてとがる角は bevel にする (省けば上限なし)。
+inline size_t StrokeSize(PathState& s, double thickness, int joints, int caps, double pixel_scale,
+                         double miter_limit = std::numeric_limits<double>::infinity())
 {
     FinalizePaths(s, 6);
 
-    StrokeWork work;
     std::vector<Path> outlines;
     for (const Path& path : s.vertices) {
-        StrokeOutline(path, thickness, joints, caps, pixel_scale, work, outlines);
+        StrokeOutline(path, thickness, joints, caps, pixel_scale, miter_limit, outlines);
     }
     s.vertices = std::move(outlines);
 
@@ -1022,7 +857,6 @@ inline size_t StrokeSize(PathState& s, double thickness, int joints, int caps, d
 // WebGL 版との主な違い:
 //   - 経路は 64 ビットのまま持ち、3 次ベジェ曲線の分割の途中でも 32 ビットへ丸めない
 //   - moveTo は常に新しい経路を始める。同じ点かどうかは「いまの位置」と比べる
-//   - 円弧は、画面上の大きさによらない方法 (直線からの離れ具合) で分割する
 //   - メッシュの頂点は 4 要素 (位置 2、曲線用の係数 2)。色と行列は別に渡す
 //   - 塗りは経路を消さない (同じ経路を何度でも取り出せる)
 namespace gpu {
@@ -1190,14 +1024,14 @@ inline void BezierCurveTo(PathState& s, double cx1, double cy1, double cx2, doub
     s.current_y = y;
 }
 
-inline void Arc(PathState& s, double x, double y, double radius)
+inline void Arc(PathState& s, double x, double y, double radius, double pixel_scale)
 {
     const double r = radius;
     const double k = radius * 0.5522847498307936;
-    BezierCurveTo(s, x + r, y + k, x + k, y + r, x, y + r, 0.0);
-    BezierCurveTo(s, x - k, y + r, x - r, y + k, x - r, y, 0.0);
-    BezierCurveTo(s, x - r, y - k, x - k, y - r, x, y - r, 0.0);
-    BezierCurveTo(s, x + k, y - r, x + r, y - k, x + r, y, 0.0);
+    BezierCurveTo(s, x + r, y + k, x + k, y + r, x, y + r, pixel_scale);
+    BezierCurveTo(s, x - k, y + r, x - r, y + k, x - r, y, pixel_scale);
+    BezierCurveTo(s, x - r, y - k, x - k, y - r, x, y - r, pixel_scale);
+    BezierCurveTo(s, x + k, y - r, x + r, y - k, x + r, y, pixel_scale);
 
     // 閉じた円の終点を、経路の始点と同じ値にする
     const size_t length = s.current.size();
@@ -1238,7 +1072,7 @@ inline size_t FeedPath(PathState& s, const float* commands, size_t length, size_
             BezierCurveTo(s, p[0], p[1], p[2], p[3], p[4], p[5], pixel_scale);
             index += 7;
         } else if (command == kArc && rest >= 3) {
-            Arc(s, p[0], p[1], p[2]);
+            Arc(s, p[0], p[1], p[2], pixel_scale);
             index += 4;
         } else if (command == kClosePath) {
             ClosePath(s);
@@ -1344,182 +1178,91 @@ inline size_t FillMesh(const PathState& s, float* target, size_t target_length, 
 }
 
 // ---- 線 (WebGPU 版) ----------------------------------------------------------------
-// WebGL 版と同じ考え方 (線の外周をなぞる経路に変換して、塗りと同じ方法でメッシュにする) だが、
-// player の WebGPU 版 (Mesh/usecase/MeshStrokeGenerateUseCase) は次の点が違う:
-//   - 長さ 0 の直線は、太さ 0 の四角形になる (WebGL 版は値が無い)
-//   - 曲線の輪郭の右側は、各区間の始点に前の区間の終点を使う
-//   - 曲線どうしのつなぎ目も作る。丸いつなぎ目を角度で省かない
-//   - 丸い端は 8 分割の扇形、四角い端は 5 点の四角形
+// 外周の計算は WebGL 版と共通 (next2d::shape::StrokeOutline)。違うのは次の 2 点だけ:
+//   - 描く線が無ければ、経路に触らない
+//   - グラデーションや画像で描く線 (flat) は、曲線の所も直線の三角形で塗るので、縁が丸く見える
+//     細かさに線の中心の曲線を分けてから、外周を求める
 
-inline void StrokeLineRectangle(double sx, double sy, double ex, double ey, double thickness, Path& out)
+constexpr double kFlattenTolerance = 0.1;
+constexpr double kFlattenMaxCount = 64;
+
+// 線の中心の曲線を分ける (player の MeshStrokeFlattenCurveService と同じ)
+inline Path FlattenCurves(const Path& v, double thickness, double pixel_scale)
 {
-    const double vx = ex - sx;
-    const double vy = ey - sy;
-    const double magnitude = std::sqrt(vx * vx + vy * vy);
-    double nx = 0.0;
-    double ny = 0.0;
-    if (magnitude != 0) {
-        nx = -(vy / magnitude) * thickness;
-        ny = vx / magnitude * thickness;
+    Path path;
+    if (v.size() < 3) {
+        return path;
     }
-    PushPathPoint(out, sx + nx, sy + ny, 0.0);
-    PushPathPoint(out, ex + nx, ey + ny, 0.0);
-    PushPathPoint(out, ex - nx, ey - ny, 0.0);
-    PushPathPoint(out, sx - nx, sy - ny, 0.0);
-    PushPathPoint(out, sx + nx, sy + ny, 0.0);
-}
-
-// 端の点から外へ向かう半円 (端の点を中心にした、8 分割の扇形)
-inline void StrokeRoundCapPath(double x, double y, double from_x, double from_y, double r, Path& out)
-{
-    const double base = std::atan2(y - from_y, x - from_x);
-    const int segment = 8;
-    PushPathPoint(out, x, y, 0.0);
-    for (int idx = 0; idx <= segment; ++idx) {
-        const double angle = base - kStrokePi / 2 + idx * kStrokePi / segment;
-        PushPathPoint(out, x + r * std::cos(angle), y + r * std::sin(angle), 0.0);
-    }
-}
-
-inline void StrokeRoundCap(const Path& v, double r, std::vector<Path>& rectangles)
-{
-    const size_t size = v.size();
-    Path start;
-    StrokeRoundCapPath(v[0], v[1], v[3], v[4], r, start);
-    rectangles.insert(rectangles.begin(), std::move(start));
-
-    Path end;
-    StrokeRoundCapPath(v[size - 3], v[size - 2], v[size - 6], v[size - 5], r, end);
-    rectangles.push_back(std::move(end));
-}
-
-// 端の点から外へ、太さの分だけ延ばした四角形。端の向きが決まらなければ false
-inline bool StrokeSquareCapPath(double x, double y, double from_x, double from_y, double r, Path& out)
-{
-    const double dx = x - from_x;
-    const double dy = y - from_y;
-    const double length = JsHypot(dx, dy);
-    if (!(length > 0)) {
-        return false;
-    }
-    const double nx = dx / length;
-    const double ny = dy / length;
-    const double ext_x = x + nx * r;
-    const double ext_y = y + ny * r;
-    PushPathPoint(out, x - ny * r, y + nx * r, 0.0);
-    PushPathPoint(out, ext_x - ny * r, ext_y + nx * r, 0.0);
-    PushPathPoint(out, ext_x + ny * r, ext_y - nx * r, 0.0);
-    PushPathPoint(out, x + ny * r, y - nx * r, 0.0);
-    PushPathPoint(out, x - ny * r, y + nx * r, 0.0);
-    return true;
-}
-
-inline void StrokeSquareCap(const Path& v, double r, std::vector<Path>& rectangles)
-{
-    const size_t size = v.size();
-    Path start;
-    if (StrokeSquareCapPath(v[0], v[1], v[3], v[4], r, start)) {
-        rectangles.insert(rectangles.begin(), std::move(start));
-    }
-    Path end;
-    if (StrokeSquareCapPath(v[size - 3], v[size - 2], v[size - 6], v[size - 5], r, end)) {
-        rectangles.push_back(std::move(end));
-    }
-}
-
-// 経路 1 本の線の外周を、塗りと同じ形式の経路の並びにして out の末尾へ足す
-inline void StrokeOutline(const Path& v, double thickness, int joints, int caps, double pixel_scale,
-                          StrokeWork& work, std::vector<Path>& out)
-{
-    const size_t size = v.size();
-    if (size < 6) {
-        return;
-    }
-
-    double start_x = v[0];
-    double start_y = v[1];
-    double control_x = 0.0;
-    double control_y = 0.0;
-
-    std::vector<Path> rectangles;
-    for (size_t idx = 3; idx + 2 < size; idx += 3) {
-        const double x = v[idx];
-        const double y = v[idx + 1];
-        if (v[idx + 2] != 0.0) {
-            control_x = x;
-            control_y = y;
+    PushPathPoint(path, v[0], v[1], 0.0);
+    for (size_t idx = 3; idx + 2 < v.size(); idx += 3) {
+        const double x1 = v[idx];
+        const double y1 = v[idx + 1];
+        if (v[idx + 2] == 0.0) {
+            PushPathPoint(path, x1, y1, 0.0);
             continue;
         }
+        if (idx + 4 >= v.size()) {
+            break;   // 終点の無い制御点で終わる経路 (通常は作られない)
+        }
+        const double x0 = v[idx - 3];
+        const double y0 = v[idx - 2];
+        const double x2 = v[idx + 3];
+        const double y2 = v[idx + 4];
+        idx += 3;
 
-        rectangles.emplace_back();
-        if (v[idx - 1] != 0.0) {
-            StrokeCurveRectangle(start_x, start_y, control_x, control_y, x, y,
-                                 thickness, pixel_scale, rectangles.back(), true);
-        } else {
-            StrokeLineRectangle(start_x, start_y, x, y, thickness, rectangles.back());
+        const double ax = x1 - x0;
+        const double ay = y1 - y0;
+        const double bx = x2 - x1;
+        const double by = y2 - y1;
+
+        // 曲がる角度と、太さを含めた外側の縁の長さから、弦と弧のずれを見積もる
+        const double angle = std::fabs(std::atan2(ax * by - ay * bx, ax * bx + ay * by));
+        const double length = std::sqrt(ax * ax + ay * ay) + std::sqrt(bx * bx + by * by) + angle * thickness;
+        const double error = length * angle / 8 * pixel_scale;
+        int count = 1;
+        if (error > kFlattenTolerance) {
+            const double pieces = std::ceil(std::sqrt(error / kFlattenTolerance));
+            count = static_cast<int>(pieces < kFlattenMaxCount ? pieces : kFlattenMaxCount);
         }
 
-        if (rectangles.size() > 1) {
-            if (joints == 0) {
-                StrokeBevelJoin(start_x, start_y, thickness, rectangles, false, work);
-            } else if (joints == 1) {
-                StrokeMiterJoin(start_x, start_y, x, y, v[idx - 6], v[idx - 5],
-                                thickness, rectangles, false, work);
-            } else if (joints == 2) {
-                StrokeRoundJoin(start_x, start_y, thickness, rectangles, false, work);
+        // t から t + 1 / count までの部分も 2 次ベジェ曲線で、制御点は両端の t を 1 つずつ使って求まる
+        for (int step = 1; step <= count; ++step) {
+            const double s = static_cast<double>(step - 1) / count;
+            const double t = static_cast<double>(step) / count;
+            PushPathPoint(path,
+                (1 - s) * (1 - t) * x0 + (s + t - 2 * s * t) * x1 + s * t * x2,
+                (1 - s) * (1 - t) * y0 + (s + t - 2 * s * t) * y1 + s * t * y2, 1.0);
+            if (step == count) {
+                PushPathPoint(path, x2, y2, 0.0);
+            } else {
+                PushPathPoint(path,
+                    (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * x1 + t * t * x2,
+                    (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * y1 + t * t * y2, 0.0);
             }
         }
-
-        start_x = x;
-        start_y = y;
     }
-
-    // 始点と終点がつながっていれば、そこにもつなぎ目を作る。つながっていなければ端を作る
-    const double closed_start_x = v[0];
-    const double closed_start_y = v[1];
-    const double closed_end_x = v[size - 3];
-    const double closed_end_y = v[size - 2];
-    const bool is_closed = std::fabs(closed_start_x - closed_end_x) < kStrokeEpsilon
-        && std::fabs(closed_start_y - closed_end_y) < kStrokeEpsilon
-        && rectangles.size() > 1;
-
-    if (is_closed) {
-        if (joints == 0) {
-            StrokeBevelJoin(closed_start_x, closed_start_y, thickness, rectangles, true, work);
-        } else if (joints == 1) {
-            StrokeMiterJoin(closed_start_x, closed_start_y, v[3], v[4], v[size - 6], v[size - 5],
-                            thickness, rectangles, true, work);
-        } else if (joints == 2) {
-            StrokeRoundJoin(closed_start_x, closed_start_y, thickness, rectangles, true, work);
-        }
-    } else if (!rectangles.empty()) {
-        if (caps == 1) {
-            StrokeRoundCap(v, thickness, rectangles);
-        } else if (caps == 2) {
-            StrokeSquareCap(v, thickness, rectangles);
-        }
-    }
-
-    for (Path& rectangle : rectangles) {
-        out.push_back(std::move(rectangle));
-    }
+    return path;
 }
 
 // いまの経路を線の外周の経路に置き換え、それを塗りのメッシュにしたときの要素数を返す。
 // 続けて FillMesh を呼ぶと、線のメッシュが得られる。
 // 描く線が無ければ 0 を返し、経路には触らない (JavaScript で線を作るときと同じ)。
 // thickness は線の太さの半分。pixel_scale は座標 1 単位が画面上で何ピクセルになるか。
-inline size_t StrokeSize(PathState& s, double thickness, int joints, int caps, double pixel_scale)
+// miter_limit を超えてとがる角は bevel にする (省けば上限なし)。
+// flat: グラデーションや画像で描く線 (続けて呼ぶ FillMesh にも flat を渡す)。
+inline size_t StrokeSize(PathState& s, double thickness, int joints, int caps, double pixel_scale,
+                         double miter_limit = std::numeric_limits<double>::infinity(), bool flat = false)
 {
-    StrokeWork work;
-    work.webgpu_rules = true;
     std::vector<Path> outlines;
-    // 名前空間を明示する (引数の型から、WebGL 版の同名の関数も候補に入ってしまうため)
+    auto add = [&](const Path& path) {
+        StrokeOutline(flat ? FlattenCurves(path, thickness, pixel_scale) : path,
+                      thickness, joints, caps, pixel_scale, miter_limit, outlines);
+    };
     for (const Path& path : s.vertices) {
-        gpu::StrokeOutline(path, thickness, joints, caps, pixel_scale, work, outlines);
+        add(path);
     }
     if (UsesCurrent(s, true)) {
-        gpu::StrokeOutline(s.current, thickness, joints, caps, pixel_scale, work, outlines);
+        add(s.current);
     }
     if (outlines.empty()) {
         return 0;

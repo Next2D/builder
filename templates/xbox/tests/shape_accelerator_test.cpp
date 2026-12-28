@@ -2,7 +2,7 @@
 // 「経路の組み立て」と「塗りのメッシュの生成」が、Next2D Player の JavaScript と 1 ビットも
 // 違わない結果を返すことを確かめる (WebGL 版の規則と WebGPU 版の規則の両方)。
 // 線の外周の計算 (WebGL 版と WebGPU 版) も確かめる。三角関数を使わない部分は 1 ビットも違わないこと、
-// 使う部分 (丸いつなぎ目、丸い端) は形と大きさが合うことを見る。
+// 使う部分 (丸いつなぎ目、丸い端) は、丸めの差の範囲で合うことを見る。
 // V8 にも OS にも依存しない。
 //
 // ビルド (templates/xbox で):
@@ -414,22 +414,21 @@ static void TestGpuCurveMesh()
     CHECK(std::memcmp(mesh.data(), expected, sizeof(expected)) == 0);
 }
 
-// 円弧は画面上の大きさによらず分割し、終点を経路の始点に合わせる
+// 円弧は画面上の大きさに応じて分割し、終点を経路の始点に合わせる
 static void TestGpuArc()
 {
-    gpu::PathState state;
     const float commands[] = { 0, 110, 50,  4, 50, 50, 60 };
-    gpu::FeedPath(state, commands, 7, 0, 1.0);
-    CHECK(state.current.size() > 3 + 4 * 6);
-    CHECK((state.current.size() - 3) % 6 == 0);
-    CHECK(state.current[state.current.size() - 3] == 110.0);
-    CHECK(state.current[state.current.size() - 2] == 50.0);
-    CHECK(state.current_x == 110.0 && state.current_y == 50.0);
-
-    // 拡大率を変えても、円弧の分割は変わらない
-    gpu::PathState scaled;
-    gpu::FeedPath(scaled, commands, 7, 0, 100.0);
-    CHECK(scaled.current == state.current);
+    size_t previous = 0;
+    for (const double pixel_scale : { 0.01, 1.0, 100.0 }) {
+        gpu::PathState state;
+        gpu::FeedPath(state, commands, 7, 0, pixel_scale);
+        CHECK((state.current.size() - 3) % 6 == 0);
+        CHECK(state.current.size() > previous);   // 大きく表示するほど細かい
+        previous = state.current.size();
+        CHECK(state.current[state.current.size() - 3] == 110.0);
+        CHECK(state.current[state.current.size() - 2] == 50.0);
+        CHECK(state.current_x == 110.0 && state.current_y == 50.0);
+    }
 }
 
 // 期待値は、WebGPU 版の player の PathCommand と MeshFillGenerate* に同じ入力を通した結果。
@@ -443,54 +442,54 @@ struct GpuReference {
 };
 
 static const GpuReference kGpuReferences[] = {
-    { 7776, 1944u, 0x80d1252eu, 1966u, 0x105cdf05u },
+    { 2040, 510u, 0x813d3992u, 532u, 0x721b14adu },
     { 180, 45u, 0x62238325u, 60u, 0xbf3eb1c7u },
-    { 7656, 1914u, 0x967e5bdcu, 1929u, 0x4358450bu },
-    { 4968, 1242u, 0x91f8cbefu, 1271u, 0xc63b6823u },
-    { 2292, 573u, 0xb92f0e1eu, 588u, 0xe9f3bcc0u },
+    { 4056, 1014u, 0x0d7b3225u, 1029u, 0xdc65904cu },
+    { 3792, 948u, 0xe57393e5u, 977u, 0xb5f36fd9u },
+    { 1740, 435u, 0x7854c783u, 450u, 0xe8722b90u },
     { 240, 60u, 0xce63a512u, 68u, 0x656096dbu },
-    { 1776, 444u, 0xf9055052u, 459u, 0x6f532fa6u },
-    { 5760, 1440u, 0xee7f0820u, 1469u, 0x0d7a0618u },
-    { 2556, 639u, 0x2aea01d3u, 668u, 0x6028c11du },
-    { 5184, 1296u, 0x931d6702u, 1325u, 0x685c0c04u },
-    { 600, 150u, 0x1bd2a529u, 158u, 0xebc506c7u },
-    { 2916, 729u, 0xa1ae4c02u, 744u, 0x62d97006u },
-    { 2412, 603u, 0xbbfa9d4du, 618u, 0x6cc5ead7u },
-    { 2508, 627u, 0x64b5c757u, 642u, 0x5d11b44bu },
-    { 1272, 318u, 0xd26b0be6u, 326u, 0xf4a57183u },
-    { 4524, 1131u, 0xb6b2e67eu, 1153u, 0xa1b3520au },
-    { 1464, 366u, 0x757b6bc4u, 395u, 0xbf02094fu },
-    { 3336, 834u, 0xb26b84ffu, 870u, 0x24675790u },
+    { 552, 138u, 0xbafcc7f2u, 153u, 0x9f6fb795u },
+    { 2136, 534u, 0xa3a8de85u, 563u, 0x84f28833u },
+    { 1956, 489u, 0x9847cb37u, 518u, 0x6f4c8e32u },
+    { 3504, 876u, 0xc80881fdu, 905u, 0xe90a3595u },
+    { 600, 150u, 0x2f23d904u, 158u, 0x61b96bf2u },
+    { 1956, 489u, 0x959d6baau, 504u, 0x4776f40au },
+    { 924, 231u, 0x0fc344a8u, 246u, 0x5e68e82cu },
+    { 852, 213u, 0x493eeb27u, 228u, 0xe9c9ae37u },
+    { 840, 210u, 0x11ee4c5eu, 218u, 0xf08610f2u },
+    { 3060, 765u, 0xc916d3f1u, 787u, 0x4e9f6b02u },
+    { 1224, 306u, 0xd89f61c7u, 335u, 0x619e84d2u },
+    { 2784, 696u, 0x84eca8d1u, 732u, 0x2e66852eu },
     { 228, 57u, 0x01ca5c15u, 72u, 0xabf18453u },
-    { 2136, 534u, 0x6f7a1d2au, 556u, 0x4e7488a4u },
+    { 864, 216u, 0x3b17bc59u, 238u, 0xcfcb46b9u },
     { 564, 141u, 0x43a25418u, 156u, 0x725f3f1bu },
-    { 1128, 282u, 0xa32445adu, 304u, 0xff59047du },
-    { 1212, 303u, 0xa9030a2bu, 332u, 0xe8741a73u },
-    { 6084, 1521u, 0x23cc09feu, 1550u, 0x6dc45debu },
-    { 7116, 1779u, 0x557ebacfu, 1808u, 0xbfdd0576u },
+    { 1104, 276u, 0x394e14ecu, 298u, 0xd5f0d857u },
+    { 948, 237u, 0xdaf14527u, 266u, 0x5c0731dbu },
+    { 4860, 1215u, 0x7c243106u, 1244u, 0x8b7f738fu },
+    { 2124, 531u, 0x639ea24bu, 560u, 0x96973b3cu },
     { 324, 81u, 0xc5191b5eu, 96u, 0xca709cd6u },
-    { 4860, 1215u, 0xed685be7u, 1230u, 0x57a050c5u },
-    { 2328, 582u, 0x5a18981au, 604u, 0xabb7e6aau },
-    { 1836, 459u, 0x631c2289u, 488u, 0xebfde078u },
-    { 948, 237u, 0x6f74e435u, 266u, 0xcbeaace8u },
+    { 3060, 765u, 0x57949126u, 780u, 0x1abdf40au },
+    { 1920, 480u, 0xe21604beu, 502u, 0x31f4f7e0u },
+    { 1572, 393u, 0x05f50aa5u, 422u, 0x5365ef95u },
+    { 1332, 333u, 0xeeaeebfbu, 362u, 0xb6e82667u },
     { 48, 12u, 0x88097f39u, 20u, 0x03c69785u },
-    { 2928, 732u, 0xe85838adu, 754u, 0xa3d54661u },
-    { 2064, 516u, 0xa59e0492u, 531u, 0x1f6f1291u },
+    { 840, 210u, 0x3310cf0fu, 232u, 0x257b3080u },
+    { 1104, 276u, 0x7944d9d2u, 291u, 0x515140a9u },
     { 408, 102u, 0xd306a3fau, 117u, 0x14bd85ccu },
-    { 2016, 504u, 0xaaa97fedu, 519u, 0x5326a08au },
-    { 4992, 1248u, 0x9faca888u, 1270u, 0xcc3bb783u },
-    { 1932, 483u, 0x1f23c10eu, 505u, 0x984247c0u },
-    { 1980, 495u, 0x268df79bu, 531u, 0xcc75fab1u },
-    { 2568, 642u, 0x31763bd9u, 650u, 0xafed8984u },
-    { 5460, 1365u, 0xcefd172eu, 1387u, 0x5b0b434eu },
-    { 1740, 435u, 0x10a3fcf3u, 450u, 0x17110b28u },
-    { 684, 171u, 0xbfc8818fu, 207u, 0x5cf77008u },
-    { 1200, 300u, 0x3ccf6cf9u, 322u, 0x0afa725au },
+    { 2016, 504u, 0x557e1837u, 519u, 0x562806f9u },
+    { 4128, 1032u, 0x5b3304d1u, 1054u, 0x19beacb3u },
+    { 900, 225u, 0x70e12172u, 247u, 0x26d33b14u },
+    { 1140, 285u, 0x2bc28722u, 321u, 0x81fd1397u },
+    { 1416, 354u, 0xba63b14fu, 362u, 0x5a79d545u },
+    { 3684, 921u, 0x888c77afu, 943u, 0x96c0fa09u },
+    { 1380, 345u, 0x55aeae5cu, 360u, 0x6780f219u },
+    { 996, 249u, 0x8cef8099u, 285u, 0x1b01ce1bu },
+    { 480, 120u, 0x2b3bb0dau, 142u, 0x5bf94145u },
     { 120, 30u, 0xbbf83430u, 38u, 0xf755519fu },
-    { 2496, 624u, 0xf4163c2bu, 632u, 0x78ebbdbdu },
-    { 3252, 813u, 0x05fab496u, 842u, 0x58a55ba7u },
-    { 2460, 615u, 0x3e77903bu, 623u, 0xa1a17c17u },
-    { 8292, 2073u, 0x0453c1ddu, 2123u, 0x8873fc45u },
+    { 2040, 510u, 0x35c66e24u, 518u, 0x6411231cu },
+    { 1788, 447u, 0x83ead93bu, 476u, 0x0ba81118u },
+    { 2004, 501u, 0xad9aafa3u, 509u, 0x9e382c5au },
+    { 6924, 1731u, 0x4ffceee3u, 1781u, 0xd73f6a75u },
 };
 
 static void TestGpuAgainstJavaScript()
@@ -595,7 +594,7 @@ static void TestStrokeLine()
     CHECK(StrokeSize(empty, 2, 2, 1, 1.0) == 0);
 }
 
-// 直角に曲がる線のつなぎ目 (外側の角を埋める)
+// 直角に曲がる線のつなぎ目 (外側の角を埋める)。頂点の並ぶ向きは、線の外周と揃える
 static void TestStrokeJoins()
 {
     const std::vector<double> corner = { 0, 0, 0,  10, 0, 0,  10, 10, 0 };
@@ -608,42 +607,58 @@ static void TestStrokeJoins()
     CHECK(bevel.vertices.size() == 3);
     if (bevel.vertices.size() == 3) {
         CHECK(bevel.vertices[0] == first);
-        CHECK(bevel.vertices[1] == std::vector<double>({ 10, 0, 0,  11, 0, 0,  10, -1, 0,  10, 0, 0 }));
+        CHECK(Near(bevel.vertices[1], { 10, 0, 0,  11, 0, 0,  10, -1, 0 }));
         CHECK(bevel.vertices[2] == second);
     }
 
     // miter: 外側の 2 点を線の方向へ延ばした交点 (11, -1) まで埋める
     PathState miter = MakePath(corner);
-    StrokeSize(miter, 1, 1, 0, 1.0);
+    StrokeSize(miter, 1, 1, 0, 1.0, 3);
     CHECK(miter.vertices.size() == 3);
     if (miter.vertices.size() == 3) {
-        CHECK(miter.vertices[1] == std::vector<double>({
-            10, 0, 0,  11, 0, 0,  11, -1, 0,  10, 0, 0,  10, -1, 0,  11, -1, 0
-        }));
+        CHECK(Near(miter.vertices[1], { 10, 0, 0,  11, 0, 0,  11, -1, 0,  10, -1, 0 }));
     }
 
-    // round: 角の点を中心に、外側の 2 点の間を 8 等分した扇形
-    PathState round = MakePath(corner);
-    StrokeSize(round, 1, 2, 0, 1.0);
-    CHECK(round.vertices.size() == 3);
-    if (round.vertices.size() == 3) {
+    // miter: 直角の先端は太さの √2 倍。上限がそれより小さければ bevel になる
+    PathState limited = MakePath(corner);
+    StrokeSize(limited, 1, 1, 0, 1.0, 1.4);
+    CHECK(limited.vertices.size() == 3 && limited.vertices[1].size() == 9);
+
+    // round: 角の点を中心に、外側の 2 点の間を等分した扇形。大きく表示するほど細かい
+    for (const double pixel_scale : { 1.0, 1000.0 }) {
+        PathState round = MakePath(corner);
+        StrokeSize(round, 1, 2, 0, pixel_scale);
+        CHECK(round.vertices.size() == 3);
+        if (round.vertices.size() != 3) {
+            continue;
+        }
         const std::vector<double>& join = round.vertices[1];
-        CHECK(join.size() == 30);
-        if (join.size() == 30) {
-            CHECK(join[0] == 10 && join[1] == 0);
-            CHECK(std::fabs(join[3] - 11) <= 1e-9 && std::fabs(join[4]) <= 1e-9);
-            CHECK(std::fabs(join[27] - 10) <= 1e-9 && std::fabs(join[28] + 1) <= 1e-9);
-            // 途中の点も、角から太さの分だけ離れている
-            for (size_t i = 3; i < 30; i += 3) {
-                CHECK(std::fabs(std::hypot(join[i] - 10, join[i + 1]) - 1) <= 1e-9);
-            }
+        CHECK(pixel_scale > 1 ? join.size() > 30 : join.size() == 30);
+        CHECK(join[0] == 10 && join[1] == 0);
+        CHECK(std::fabs(join[3] - 11) <= 1e-9 && std::fabs(join[4]) <= 1e-9);
+        CHECK(std::fabs(join[join.size() - 3] - 10) <= 1e-9 && std::fabs(join[join.size() - 2] + 1) <= 1e-9);
+        // 途中の点も、角から太さの分だけ離れている
+        for (size_t i = 3; i < join.size(); i += 3) {
+            CHECK(std::fabs(std::hypot(join[i] - 10, join[i + 1]) - 1) <= 1e-9);
         }
     }
 
-    // まっすぐ続く線には、つなぎ目を足さない
-    PathState straight = MakePath({ 0, 0, 0,  10, 0, 0,  20, 0, 0 });
+    // まっすぐ続く線には、縁の隙間をふさぐ細い帯だけを足す (拡大率が分からなければ足さない)
+    const std::vector<double> line = { 0, 0, 0,  10, 0, 0,  20, 0, 0 };
+    PathState straight = MakePath(line);
     StrokeSize(straight, 1, 1, 0, 1.0);
-    CHECK(straight.vertices.size() == 2);
+    CHECK(straight.vertices.size() == 3);
+    if (straight.vertices.size() == 3) {
+        const std::vector<double>& strip = straight.vertices[1];
+        CHECK(strip.size() == 12);
+        for (size_t i = 0; i < strip.size(); i += 3) {
+            CHECK(std::fabs(std::fabs(strip[i] - 10) - 0.05) <= 1e-9);
+            CHECK(std::fabs(std::fabs(strip[i + 1]) - 1) <= 1e-9);
+        }
+    }
+    PathState unknown = MakePath(line);
+    StrokeSize(unknown, 1, 1, 0, 0.0);
+    CHECK(unknown.vertices.size() == 2);
 
     // 閉じた経路は、始点にもつなぎ目ができる (端は足さない)
     PathState closed = MakePath({ 0, 0, 0,  10, 0, 0,  10, 10, 0,  0, 10, 0,  0, 0, 0 });
@@ -654,36 +669,44 @@ static void TestStrokeJoins()
 // 線の端
 static void TestStrokeCaps()
 {
-    // square: 端の点から線の向きへ、太さの分だけ張り出す
+    // square: 端の点から線の向きへ、太さの半分だけ張り出す
     PathState square = MakePath({ 0, 0, 0,  10, 0, 0 });
     StrokeSize(square, 2, 2, 2, 1.0);
     CHECK(square.vertices.size() == 3);
     if (square.vertices.size() == 3) {
         CHECK(Near(square.vertices[0], {
-            -4, -2, 0,  -4, 2, 0,  0, 2, 0,  -4, -2, 0,  0, 2, 0,  0, -2, 0
+            -2, -2, 0,  -2, 2, 0,  0, 2, 0,  -2, -2, 0,  0, 2, 0,  0, -2, 0
         }));
         CHECK(Near(square.vertices[2], {
-            14, 2, 0,  14, -2, 0,  10, -2, 0,  14, 2, 0,  10, -2, 0,  10, 2, 0
+            12, 2, 0,  12, -2, 0,  10, -2, 0,  12, 2, 0,  10, -2, 0,  10, 2, 0
         }));
     }
 
-    // round: 端の点を中心にした半円 (17 点)
-    PathState round = MakePath({ 0, 0, 0,  10, 0, 0 });
-    StrokeSize(round, 2, 2, 1, 1.0);
-    CHECK(round.vertices.size() == 3);
-    if (round.vertices.size() == 3) {
+    // round: 端の点を中心にした半円。大きく表示するほど細かい
+    size_t previous = 0;
+    for (const double pixel_scale : { 1.0, 100.0 }) {
+        PathState round = MakePath({ 0, 0, 0,  10, 0, 0 });
+        StrokeSize(round, 2, 2, 1, pixel_scale);
+        CHECK(round.vertices.size() == 3);
+        if (round.vertices.size() != 3) {
+            continue;
+        }
         const std::vector<double>& head = round.vertices[0];
         const std::vector<double>& tail = round.vertices[2];
-        CHECK(head.size() == 51 && tail.size() == 51);
-        if (head.size() == 51 && tail.size() == 51) {
-            for (size_t i = 0; i < 51; i += 3) {
-                CHECK(std::fabs(std::hypot(head[i], head[i + 1]) - 2) <= 1e-9);
-                CHECK(head[i] <= 1e-9);          // 線の外側 (x <= 0) へ張り出す
-                CHECK(std::fabs(std::hypot(tail[i] - 10, tail[i + 1]) - 2) <= 1e-9);
-                CHECK(tail[i] >= 10 - 1e-9);
-            }
+        CHECK(head.size() == tail.size() && head.size() > previous);
+        previous = head.size();
+        for (size_t i = 0; i < head.size() && i < tail.size(); i += 3) {
+            CHECK(std::fabs(std::hypot(head[i], head[i + 1]) - 2) <= 1e-9);
+            CHECK(head[i] <= 1e-9);          // 線の外側 (x <= 0) へ張り出す
+            CHECK(std::fabs(std::hypot(tail[i] - 10, tail[i + 1]) - 2) <= 1e-9);
+            CHECK(tail[i] >= 10 - 1e-9);
         }
     }
+
+    // 長さ 0 の直線は、太さ 0 の四角形になる (値が無くならない)
+    PathState zero = MakePath({ 3, 4, 0,  3, 4, 0 });
+    CHECK(StrokeSize(zero, 2, 2, 0, 1.0) == kTriangleSize * 3);
+    CHECK(zero.vertices[0] == std::vector<double>({ 3, 4, 0,  3, 4, 0,  3, 4, 0,  3, 4, 0,  3, 4, 0 }));
 }
 
 // 曲線: 画面上の大きさに応じた数に分け、左側を順に、右側を逆順にたどる輪郭になる
@@ -713,79 +736,68 @@ static void TestStrokeCurve()
     }
 }
 
-// Math.hypot と同じ値を返す
-static void TestJsHypot()
-{
-    CHECK(JsHypot(3, 4) == 5);
-    CHECK(JsHypot(0, 0) == 0);
-    CHECK(JsHypot(-5, 0) == 5);
-    CHECK(JsHypot(std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN())
-        == std::numeric_limits<double>::infinity());
-    const double nan = JsHypot(1, std::numeric_limits<double>::quiet_NaN());
-    CHECK(nan != nan);
-}
-
 // 線のメッシュの基準値: 入力の長さ、メッシュの要素数、頂点数、メッシュのハッシュ値。
 // 入力は TestAgainstJavaScript と同じ並び (MakeCommands / MakeMatrix)。
-// Next2D Player (WebGL) の JavaScript (canvas の内外判定は、実行環境の canvas と同じ計算) で求めた値。
+// Next2D Player (WebGL) の JavaScript で求めた値。
 // 三角関数を使う場合 (丸いつなぎ目、丸い端) は、処理系で最後の桁が変わりうるので、ハッシュ値は
-// 持たない (0)。要素数と頂点数だけを比べる。
+// 持たない (0)。代わりに、座標に重みを付けた合計 (PositionSum) が、丸めの差の範囲で合うことを見る。
 struct StrokeReference {
     uint32_t command_length;
     uint32_t mesh_size;
     uint32_t index_count;
     uint32_t mesh_hash;
+    double position_sum;
 };
 
 static const StrokeReference kStrokeReferences[] = {
-    { 171u, 121278u, 7134u, 0xa24ead79u },
-    { 59u, 23511u, 1383u, 0xf73465f4u },
-    { 138u, 449208u, 26424u, 0x00000000u },
-    { 185u, 455175u, 26775u, 0x00000000u },
-    { 67u, 138924u, 8172u, 0x00000000u },
-    { 23u, 56559u, 3327u, 0x00000000u },
-    { 44u, 17136u, 1008u, 0x5f661573u },
-    { 194u, 174369u, 10257u, 0x32631317u },
-    { 116u, 249033u, 14649u, 0x00000000u },
-    { 130u, 326553u, 19209u, 0x9f4508afu },
-    { 32u, 54417u, 3201u, 0xa6dfe8aau },
-    { 77u, 441150u, 25950u, 0x00000000u },
-    { 104u, 77877u, 4581u, 0x00000000u },
-    { 84u, 60384u, 3552u, 0x00000000u },
-    { 33u, 109701u, 6453u, 0x00000000u },
-    { 109u, 303297u, 17841u, 0x05b52770u },
-    { 102u, 123522u, 7266u, 0x1e7f1dd2u },
-    { 133u, 569619u, 33507u, 0x00000000u },
-    { 43u, 24276u, 1428u, 0xf4b6c8d4u },
-    { 111u, 72216u, 4248u, 0x87aceaf3u },
-    { 30u, 95217u, 5601u, 0x00000000u },
-    { 72u, 92004u, 5412u, 0x00000000u },
-    { 77u, 93075u, 5475u, 0x00000000u },
-    { 124u, 981036u, 57708u, 0x00000000u },
-    { 161u, 105825u, 6225u, 0x062d01b9u },
-    { 66u, 43962u, 2586u, 0x45d82599u },
-    { 120u, 363885u, 21405u, 0x00000000u },
-    { 115u, 263517u, 15501u, 0x6d4c0314u },
-    { 128u, 128979u, 7587u, 0x290948e2u },
-    { 62u, 193749u, 11397u, 0x00000000u },
-    { 17u, 8823u, 519u, 0x00000000u },
-    { 55u, 55845u, 3285u, 0x00000000u },
-    { 50u, 158406u, 9318u, 0x00000000u },
-    { 32u, 49980u, 2940u, 0x979434d8u },
-    { 94u, 164220u, 9660u, 0x15f287d0u },
-    { 89u, 829107u, 48771u, 0x00000000u },
-    { 122u, 75990u, 4470u, 0xfabf8176u },
-    { 171u, 111180u, 6540u, 0x1adc8d92u },
-    { 59u, 140097u, 8241u, 0x00000000u },
-    { 150u, 399738u, 23514u, 0x00000000u },
-    { 43u, 118473u, 6969u, 0x00000000u },
-    { 91u, 235008u, 13824u, 0x00000000u },
-    { 66u, 34833u, 2049u, 0x2b63d9deu },
-    { 23u, 27489u, 1617u, 0xe654ed7bu },
-    { 121u, 326910u, 19230u, 0x00000000u },
-    { 79u, 156519u, 9207u, 0x51d235a0u },
-    { 85u, 174828u, 10284u, 0xa4cd345bu },
-    { 179u, 1426062u, 83886u, 0x00000000u },
+    { 171u, 128520u, 7560u, 0xeb7a5cbfu, 5793959.1364233345 },
+    { 59u, 22899u, 1347u, 0x47b44846u, 13984.702997379005 },
+    { 138u, 466752u, 27456u, 0x00000000u, 102418088.47635382 },
+    { 185u, 466701u, 27453u, 0x00000000u, 25483953.961193196 },
+    { 67u, 144024u, 8472u, 0x00000000u, 1724491.5036589317 },
+    { 23u, 58140u, 3420u, 0x00000000u, 10751403.829322696 },
+    { 44u, 19380u, 1140u, 0x4e4f5badu, 941600.5334044397 },
+    { 194u, 179214u, 10542u, 0xc41de512u, 1160448.2107801537 },
+    { 116u, 253113u, 14889u, 0x00000000u, 38789257.33095735 },
+    { 130u, 339048u, 19944u, 0xa51090bdu, 14365468.060111511 },
+    { 32u, 56304u, 3312u, 0x0620c277u, 111431.80587417772 },
+    { 77u, 473331u, 27843u, 0x00000000u, 109136099.32576858 },
+    { 104u, 79203u, 4659u, 0x00000000u, 3194681.2358759083 },
+    { 84u, 60486u, 3558u, 0x00000000u, 360579.40714609274 },
+    { 33u, 112557u, 6621u, 0x00000000u, 25336070.17425716 },
+    { 109u, 313905u, 18465u, 0xc3be446du, 15288650.789629424 },
+    { 102u, 126072u, 7416u, 0x7b60506bu, 315393.080112727 },
+    { 133u, 584868u, 34404u, 0x00000000u, 100891129.6076058 },
+    { 43u, 24888u, 1464u, 0x9d16a326u, 959389.8633616269 },
+    { 111u, 73338u, 4314u, 0x11fea990u, 423027.17410829477 },
+    { 30u, 97155u, 5715u, 0x00000000u, 14877568.018865287 },
+    { 72u, 92259u, 5427u, 0x00000000u, 5307286.534702055 },
+    { 77u, 93687u, 5511u, 0x00000000u, 259904.65147537156 },
+    { 124u, 1049886u, 61758u, 0x00000000u, 153020324.41113704 },
+    { 161u, 113781u, 6693u, 0xa76e17e6u, 6706075.801388517 },
+    { 66u, 43758u, 2574u, 0x76f4d795u, 27105.484265016858 },
+    { 120u, 378675u, 22275u, 0x00000000u, 73833784.02926095 },
+    { 115u, 269535u, 15855u, 0x09c7301bu, 13903869.25002741 },
+    { 128u, 132396u, 7788u, 0x5ee85de4u, 885045.63671768 },
+    { 62u, 202317u, 11901u, 0x00000000u, 44015754.12956107 },
+    { 17u, 8007u, 471u, 0x00000000u, 264922.71930891275 },
+    { 55u, 56304u, 3312u, 0x00000000u, 557299.5199315473 },
+    { 50u, 160650u, 9450u, 0x00000000u, 29246638.21779391 },
+    { 32u, 51204u, 3012u, 0x07598075u, 1819962.4533842802 },
+    { 94u, 171003u, 10059u, 0x59d7a9f0u, 420489.3127686088 },
+    { 89u, 865980u, 50940u, 0x00000000u, 177368370.02292013 },
+    { 122u, 78744u, 4632u, 0xe7178f6bu, 3101981.9482152117 },
+    { 171u, 112404u, 6612u, 0x70f0cea8u, 176484.00537848924 },
+    { 59u, 146013u, 8589u, 0x00000000u, 32582244.80479157 },
+    { 150u, 411876u, 24228u, 0x00000000u, 20023705.15898074 },
+    { 43u, 122604u, 7212u, 0x00000000u, 1050877.07372787 },
+    { 91u, 242913u, 14289u, 0x00000000u, 29831734.746322826 },
+    { 66u, 36159u, 2127u, 0xa4c22876u, 1403581.2530026734 },
+    { 23u, 27591u, 1623u, 0x44a78626u, 42160.2979256541 },
+    { 121u, 331704u, 19512u, 0x00000000u, 51250747.87482069 },
+    { 79u, 162996u, 9588u, 0xd068a281u, 6783325.264822074 },
+    { 85u, 181509u, 10677u, 0x951476f9u, 1655409.3007770975 },
+    { 179u, 1506387u, 88611u, 0x00000000u, 309504296.2987268 },
 };
 
 // NaN は 1 つの表現にそろえてから数える (符号などが処理系で違う)
@@ -801,6 +813,25 @@ static uint32_t FnvCanonical(const float* data, size_t length)
     }
     return FnvBytes(words.data(), length * sizeof(uint32_t));
 }
+
+// 頂点の座標の絶対値に、順番で決まる重み (1 - 7) を付けた合計。stride は頂点 1 つの要素数
+static double PositionSum(const std::vector<float>& mesh, size_t stride)
+{
+    double sum = 0;
+    for (size_t i = 0, vertex = 0; i + 1 < mesh.size(); i += stride, ++vertex) {
+        sum += static_cast<double>(vertex % 7 + 1)
+            * (std::fabs(static_cast<double>(mesh[i])) + std::fabs(static_cast<double>(mesh[i + 1])));
+    }
+    return sum;
+}
+
+static bool NearSum(double actual, double expected)
+{
+    return std::fabs(actual - expected) <= expected * 1e-7;
+}
+
+// とがった角の上限 (i 番目の入力で使う値)
+static const double kMiterLimits[] = { 0, 1.5, 3, 8, 255 };
 
 static void TestStrokeAgainstJavaScript()
 {
@@ -828,7 +859,7 @@ static void TestStrokeAgainstJavaScript()
         PathState state;
         CHECK(FeedPath(state, commands.data(), commands.size(), 0, scale_x > scale_y ? scale_x : scale_y) == commands.size());
         const size_t size = StrokeSize(state, thicknesses[i % 4] / 2, joints, caps,
-            pixel_x > pixel_y ? pixel_x : pixel_y);
+            pixel_x > pixel_y ? pixel_x : pixel_y, kMiterLimits[i % 5]);
         CHECK(size == reference.mesh_size);
         if (size != reference.mesh_size) {
             std::printf("  stroke case %zu: mesh size %zu, expected %u\n", i, size, reference.mesh_size);
@@ -842,6 +873,7 @@ static void TestStrokeAgainstJavaScript()
             static_cast<float>(m[6] / width), static_cast<float>(m[7] / height),
             color[0], color[1], color[2], color[3]);
         CHECK(index_count == reference.index_count);
+        CHECK(NearSum(PositionSum(mesh, kVertexSize), reference.position_sum));
         if (reference.mesh_hash == 0) {
             continue;
         }
@@ -863,48 +895,29 @@ static gpu::PathState MakeGpuPath(const std::vector<double>& points)
     return state;
 }
 
-// 直線と端: 丸い端は 8 分割の扇形、四角い端は 5 点の四角形。描く線が無ければ経路に触らない
+// 外周は WebGL 版と同じ計算。描く線が無ければ経路に触らない
 static void TestGpuStrokeLine()
 {
-    gpu::PathState state = MakeGpuPath({ 0, 0, 0,  10, 0, 0 });
-    CHECK(gpu::StrokeSize(state, 2, 2, 0, 1.0) == gpu::kTriangleSize * 3);
-    CHECK(state.current.empty());
-    CHECK(state.vertices.size() == 1);
-    const std::vector<double> rectangle = {
-        0, 2, 0,  10, 2, 0,  10, -2, 0,  0, -2, 0,  0, 2, 0
-    };
-    CHECK(state.vertices[0] == rectangle);
+    const std::vector<double> corner = { 0, 0, 0,  10, 0, 1,  10, 10, 0,  0, 10, 0 };
+    for (int joints = 0; joints < 3; ++joints) {
+        for (int caps = 0; caps < 3; ++caps) {
+            PathState webgl = MakePath(corner);
+            gpu::PathState webgpu = MakeGpuPath(corner);
+            const size_t size = StrokeSize(webgl, 2, joints, caps, 3.0, 4);
+            CHECK(gpu::StrokeSize(webgpu, 2, joints, caps, 3.0, 4) / gpu::kTriangleSize == size / kTriangleSize);
+            CHECK(webgpu.vertices == webgl.vertices);
+            CHECK(webgpu.current.empty());
+        }
+    }
 
     // 塗りのメッシュにできる。flat なら曲線用の係数はすべて 0.5
+    gpu::PathState state = MakeGpuPath({ 0, 0, 0,  10, 0, 0 });
+    CHECK(gpu::StrokeSize(state, 2, 2, 0, 1.0) == gpu::kTriangleSize * 3);
     std::vector<float> mesh(gpu::kTriangleSize * 3);
     CHECK(gpu::FillMesh(state, mesh.data(), mesh.size(), true) == 9);
     CHECK(mesh[0] == 0.0f && mesh[1] == 2.0f && mesh[2] == 0.5f && mesh[3] == 0.5f);
     CHECK(mesh[4] == 10.0f && mesh[5] == 2.0f);
     CHECK(mesh[8] == 10.0f && mesh[9] == -2.0f);
-
-    // 四角い端: 端の点から外へ太さの分だけ延ばした四角形が、前後に付く
-    gpu::PathState square = MakeGpuPath({ 0, 0, 0,  10, 0, 0 });
-    CHECK(gpu::StrokeSize(square, 2, 1, 2, 1.0) == gpu::kTriangleSize * 9);
-    CHECK(square.vertices.size() == 3);
-    const std::vector<double> start_cap = {
-        0, -2, 0,  -2, -2, 0,  -2, 2, 0,  0, 2, 0,  0, -2, 0
-    };
-    const std::vector<double> end_cap = {
-        10, 2, 0,  12, 2, 0,  12, -2, 0,  10, -2, 0,  10, 2, 0
-    };
-    CHECK(Near(square.vertices[0], start_cap));
-    CHECK(square.vertices[1] == rectangle);
-    CHECK(Near(square.vertices[2], end_cap));
-
-    // 丸い端: 中心と 9 点
-    gpu::PathState round = MakeGpuPath({ 0, 0, 0,  10, 0, 0 });
-    CHECK(gpu::StrokeSize(round, 2, 1, 1, 1.0) == gpu::kTriangleSize * (8 + 3 + 8));
-    CHECK(round.vertices.size() == 3);
-    CHECK(round.vertices[0].size() == 30);
-    CHECK(round.vertices[0][0] == 0 && round.vertices[0][1] == 0);
-    CHECK(std::fabs(round.vertices[0][3] - 0) < 1e-9 && std::fabs(round.vertices[0][4] - 2) < 1e-9);
-    CHECK(std::fabs(round.vertices[0][15] + 2) < 1e-9 && std::fabs(round.vertices[0][16]) < 1e-9);
-    CHECK(std::fabs(round.vertices[2][15] - 12) < 1e-9 && std::fabs(round.vertices[2][16]) < 1e-9);
 
     // 点が 1 つだけの経路は線にならず、経路はそのまま残る
     gpu::PathState single = MakeGpuPath({ 5, 5, 0 });
@@ -912,44 +925,35 @@ static void TestGpuStrokeLine()
     CHECK(single.current.size() == 3);
     CHECK(single.vertices.empty());
 
-    // 長さ 0 の直線は、太さ 0 の四角形になる (値が無くならない)
-    gpu::PathState zero = MakeGpuPath({ 3, 4, 0,  3, 4, 0 });
-    CHECK(gpu::StrokeSize(zero, 2, 2, 0, 1.0) == gpu::kTriangleSize * 3);
-    const std::vector<double> point = {
-        3, 4, 0,  3, 4, 0,  3, 4, 0,  3, 4, 0,  3, 4, 0
-    };
-    CHECK(zero.vertices[0] == point);
-}
-
-// つなぎ目: 曲線どうしでも作る。書きかけの経路と確定した経路の両方を線にする
-static void TestGpuStrokeJoins()
-{
-    // 直角に曲がる 2 本の直線 (miter): 四角形 2 つの間に、つなぎ目 (6 点) が入る
-    gpu::PathState miter = MakeGpuPath({ 0, 0, 0,  10, 0, 0,  10, 10, 0 });
-    CHECK(gpu::StrokeSize(miter, 1, 1, 0, 1.0) == gpu::kTriangleSize * (3 + 4 + 3));
-    CHECK(miter.vertices.size() == 3);
-    const std::vector<double> join = {
-        10, 0, 0,  11, 0, 0,  11, -1, 0,  10, 0, 0,  10, -1, 0,  11, -1, 0
-    };
-    CHECK(Near(miter.vertices[1], join));
-
-    // bevel: 4 点
-    gpu::PathState bevel = MakeGpuPath({ 0, 0, 0,  10, 0, 0,  10, 10, 0 });
-    CHECK(gpu::StrokeSize(bevel, 1, 0, 0, 1.0) == gpu::kTriangleSize * (3 + 2 + 3));
-    CHECK(bevel.vertices[1].size() == 12);
-
-    // round: 中心と 9 点
-    gpu::PathState round = MakeGpuPath({ 0, 0, 0,  10, 0, 0,  10, 10, 0 });
-    CHECK(gpu::StrokeSize(round, 1, 2, 0, 1.0) == gpu::kTriangleSize * (3 + 8 + 3));
-    CHECK(round.vertices[1].size() == 30);
-
-    // 確定した経路と書きかけの経路
+    // 確定した経路と書きかけの経路の両方を線にする
     gpu::PathState two;
     two.vertices.push_back({ 0, 0, 0,  10, 0, 0 });
     two.current = { 0, 5, 0,  10, 5, 0 };
     CHECK(gpu::StrokeSize(two, 1, 1, 0, 1.0) == gpu::kTriangleSize * 6);
     CHECK(two.vertices.size() == 2);
     CHECK(two.current.empty());
+}
+
+// グラデーションや画像で描く線 (flat): 線の中心の曲線を分けてから外周を求める
+static void TestGpuFlattenCurves()
+{
+    const std::vector<double> curve = { 0, 0, 0,  50, 80, 1,  100, 0, 0,  120, 0, 0 };
+    CHECK(gpu::FlattenCurves(curve, 5, 0.0001) == curve);   // 小さく表示するときは分けない
+
+    const std::vector<double> path = gpu::FlattenCurves(curve, 5, 1.0);
+    CHECK(path.size() > curve.size());
+    CHECK((path.size() - 6) % 6 == 0);
+    CHECK(gpu::FlattenCurves(curve, 5, 4.0).size() > path.size());
+    CHECK(gpu::FlattenCurves(curve, 5, 1e9).size() == 6 + 6 * 64);   // 分ける数には上限がある
+    // 分けた後の通過点も、元の曲線の上にある (この曲線では x = 100t、y = 160t(1 - t))
+    for (size_t i = 3; i + 3 < path.size(); i += 3) {
+        const double t = path[i] / 100;
+        CHECK(path[i + 2] != 0.0 || std::fabs(path[i + 1] - 160 * t * (1 - t)) <= 1e-9);
+    }
+
+    gpu::PathState normal = MakeGpuPath(curve);
+    gpu::PathState flat = MakeGpuPath(curve);
+    CHECK(gpu::StrokeSize(flat, 5, 2, 0, 1.0, 3, true) > gpu::StrokeSize(normal, 5, 2, 0, 1.0, 3));
 }
 
 // 曲線: 輪郭の右側は、各区間の始点が前の区間の終点と同じ値になる
@@ -971,65 +975,117 @@ static void TestGpuStrokeCurve()
     }
 }
 
-// Next2D Player (WebGPU) の JavaScript (canvas の内外判定は、実行環境の canvas と同じ計算) で求めた値。
+// Next2D Player (WebGPU) の JavaScript で求めた値。前半は単色の線、flat_ はグラデーションや画像で描く線。
 // 三角関数を使う場合 (丸いつなぎ目、丸い端) は、ハッシュ値を持たない (0)。
 struct GpuStrokeReference {
     uint32_t command_length;
     uint32_t mesh_size;
     uint32_t index_count;
     uint32_t mesh_hash;
+    double position_sum;
+    uint32_t flat_size;
+    uint32_t flat_index_count;
     uint32_t flat_hash;
+    double flat_position_sum;
 };
 
 static const GpuStrokeReference kGpuStrokeReferences[] = {
-    { 171u, 43548u, 10887u, 0xe6b519edu, 0xbda74ebdu },
-    { 59u, 5532u, 1383u, 0x68970482u, 0x71d038a2u },
-    { 138u, 132624u, 33156u, 0x00000000u, 0x00000000u },
-    { 185u, 108624u, 27156u, 0x00000000u, 0x00000000u },
-    { 67u, 36612u, 9153u, 0x00000000u, 0x00000000u },
-    { 23u, 13812u, 3453u, 0x00000000u, 0x00000000u },
-    { 44u, 8856u, 2214u, 0xd414d170u, 0x933dcf54u },
-    { 194u, 48648u, 12162u, 0x75ee9ccdu, 0x09941a81u },
-    { 116u, 66156u, 16539u, 0x00000000u, 0x00000000u },
-    { 130u, 82872u, 20718u, 0xd5dfbfd0u, 0xd96cef7cu },
-    { 32u, 14628u, 3657u, 0xf3b781a2u, 0xf4ce3322u },
-    { 77u, 111900u, 27975u, 0x00000000u, 0x00000000u },
-    { 104u, 24012u, 6003u, 0x00000000u, 0x00000000u },
-    { 84u, 19020u, 4755u, 0x00000000u, 0x00000000u },
-    { 33u, 23820u, 5955u, 0x00000000u, 0x00000000u },
-    { 109u, 75216u, 18804u, 0xbd0979e6u, 0x0e084ea2u },
-    { 102u, 31128u, 7782u, 0xc83ff7d1u, 0xb01ac5a9u },
-    { 133u, 146988u, 36747u, 0x00000000u, 0x00000000u },
-    { 43u, 5844u, 1461u, 0x045a1308u, 0x096af038u },
-    { 111u, 20988u, 5247u, 0x05dd116au, 0x91bd841eu },
-    { 30u, 24516u, 6129u, 0x00000000u, 0x00000000u },
-    { 72u, 19332u, 4833u, 0x00000000u, 0x00000000u },
-    { 77u, 23292u, 5823u, 0x00000000u, 0x00000000u },
-    { 124u, 256572u, 64143u, 0x00000000u, 0x00000000u },
-    { 161u, 44484u, 11121u, 0x267f68e2u, 0xc33e27b2u },
-    { 66u, 10452u, 2613u, 0x2b5c7dabu, 0x678d3193u },
-    { 120u, 93660u, 23415u, 0x00000000u, 0x00000000u },
-    { 115u, 63492u, 15873u, 0xe8148fdeu, 0x8283655au },
-    { 128u, 35340u, 8835u, 0x08d3b969u, 0xcab985c9u },
-    { 62u, 39708u, 9927u, 0x00000000u, 0x00000000u },
-    { 17u, 1908u, 477u, 0x00000000u, 0x00000000u },
-    { 55u, 20028u, 5007u, 0x00000000u, 0x00000000u },
-    { 50u, 45960u, 11490u, 0x00000000u, 0x00000000u },
-    { 32u, 11784u, 2946u, 0xfc7d2d0au, 0xbc8b01e6u },
-    { 94u, 44136u, 11034u, 0x949aefebu, 0xbdba4b9bu },
-    { 89u, 231516u, 57879u, 0x00000000u, 0x00000000u },
-    { 122u, 20832u, 5208u, 0x433ecc60u, 0xb297d8d0u },
-    { 171u, 32016u, 8004u, 0x85cad8bbu, 0xab3522dfu },
-    { 59u, 40308u, 10077u, 0x00000000u, 0x00000000u },
-    { 150u, 99792u, 24948u, 0x00000000u, 0x00000000u },
-    { 43u, 27876u, 6969u, 0x00000000u, 0x00000000u },
-    { 91u, 45336u, 11334u, 0x00000000u, 0x00000000u },
-    { 66u, 11364u, 2841u, 0xf688bb6au, 0x2a20988au },
-    { 23u, 6588u, 1647u, 0x6663d1d3u, 0xd4b25e03u },
-    { 121u, 86148u, 21537u, 0x00000000u, 0x00000000u },
-    { 79u, 36132u, 9033u, 0xe862480eu, 0x95ade4eau },
-    { 85u, 42480u, 10620u, 0x57bdecf0u, 0x5684d5a4u },
-    { 179u, 364632u, 91158u, 0x00000000u, 0x00000000u },
+    { 171u, 32508u, 8127u, 0xe9d8d9beu, 6389401.8846509475,
+      23724u, 5931u, 0xdbcbee26u, 4687663.989401544 },
+    { 59u, 5388u, 1347u, 0xaf7cbbe0u, 13984.702997379005,
+      4500u, 1125u, 0xec27cf43u, 13013.174391936045 },
+    { 138u, 113424u, 28356u, 0x00000000u, 107882822.93163423,
+      184656u, 46164u, 0x00000000u, 166431396.98698947 },
+    { 185u, 115980u, 28995u, 0x00000000u, 26737633.677294478,
+      208884u, 52221u, 0x00000000u, 46832032.4064891 },
+    { 67u, 36132u, 9033u, 0x00000000u, 1793025.0223528359,
+      56436u, 14109u, 0x00000000u, 3207785.2564084916 },
+    { 23u, 13680u, 3420u, 0x00000000u, 10751411.392172933,
+      62880u, 15720u, 0x00000000u, 48671554.55273663 },
+    { 44u, 4656u, 1164u, 0x7b0a93beu, 1004028.9336182773,
+      5664u, 1416u, 0x66611b32u, 1234108.0992830098 },
+    { 194u, 44412u, 11103u, 0x33d9c0a2u, 1197656.632478382,
+      40716u, 10179u, 0x485fd757u, 1459149.3715460482 },
+    { 116u, 61788u, 15447u, 0x00000000u, 40527618.99198458,
+      110412u, 27603u, 0x00000000u, 70520034.31284781 },
+    { 130u, 89292u, 22323u, 0x8858681du, 17061539.14814651,
+      146508u, 36627u, 0xb1bd1710u, 26640934.41180974 },
+    { 32u, 14400u, 3600u, 0x9a6330d9u, 116686.09851513966,
+      18696u, 4674u, 0x5f0b4be4u, 160237.41460592835 },
+    { 77u, 112224u, 28056u, 0x00000000u, 108763767.04647014,
+      567888u, 141972u, 0x00000000u, 416626296.82244706 },
+    { 104u, 21828u, 5457u, 0x00000000u, 3980885.2050393596,
+      14748u, 3687u, 0x00000000u, 2938455.5998081267 },
+    { 84u, 14796u, 3699u, 0x00000000u, 400391.88316645916,
+      11676u, 2919u, 0x00000000u, 557214.1459412139 },
+    { 33u, 28836u, 7209u, 0x00000000u, 28033132.676075518,
+      56508u, 14127u, 0x00000000u, 50598928.62299675 },
+    { 109u, 78336u, 19584u, 0xc61c0cebu, 16038561.035269974,
+      128424u, 32106u, 0xafffc139u, 25402218.960940465 },
+    { 102u, 30816u, 7704u, 0x18731cd4u, 322686.64442586654,
+      34104u, 8526u, 0xb01d5cebu, 447386.41554081533 },
+    { 133u, 139164u, 34791u, 0x00000000u, 102877438.64939368,
+      650268u, 162567u, 0x00000000u, 483768509.1975615 },
+    { 43u, 5916u, 1479u, 0x583fbe8bu, 978181.4926432669,
+      4668u, 1167u, 0x5bec32efu, 773303.2419675067 },
+    { 111u, 20076u, 5019u, 0xf3a5b3edu, 482085.1997491298,
+      16092u, 4023u, 0x22e13b45u, 522847.46224366757 },
+    { 30u, 22860u, 5715u, 0x00000000u, 14877570.983139753,
+      27540u, 6885u, 0x00000000u, 17950022.484054804 },
+    { 72u, 24228u, 6057u, 0x00000000u, 6115957.277402811,
+      31716u, 7929u, 0x00000000u, 8349992.4580690265 },
+    { 77u, 23184u, 5796u, 0x00000000u, 279683.8557225382,
+      29928u, 7482u, 0x00000000u, 410215.941920961 },
+    { 124u, 248520u, 62130u, 0x00000000u, 153796432.40630308,
+      897168u, 224292u, 0x00000000u, 570651654.9651463 },
+    { 161u, 33564u, 8391u, 0x7f566827u, 8308874.653770946,
+      30564u, 7641u, 0xd9d29ddbu, 7726766.193592044 },
+    { 66u, 10404u, 2601u, 0xad0536ecu, 27428.427824741695,
+      5556u, 1389u, 0xb0c2a65fu, 16348.322169210063 },
+    { 120u, 90180u, 22545u, 0x00000000u, 73944740.15971753,
+      168876u, 42219u, 0x00000000u, 135433947.5645585 },
+    { 115u, 65352u, 16338u, 0x923ae7d0u, 14607533.890914321,
+      141480u, 35370u, 0x9d1fee5eu, 28682167.00353665 },
+    { 128u, 32304u, 8076u, 0x5ac3b7dau, 899377.1569028278,
+      46440u, 11610u, 0xcfe0bf92u, 1648067.3950138777 },
+    { 62u, 50592u, 12648u, 0x00000000u, 47989031.08865553,
+      329880u, 82470u, 0x00000000u, 284778814.3448171 },
+    { 17u, 1884u, 471u, 0x00000000u, 264922.71930891275,
+      1044u, 261u, 0x00000000u, 156489.62228035927 },
+    { 55u, 17916u, 4479u, 0x00000000u, 629888.1383887697,
+      16620u, 4155u, 0x00000000u, 793055.8143225834 },
+    { 50u, 38808u, 9702u, 0x00000000u, 30003313.434972614,
+      59016u, 14754u, 0x00000000u, 45409318.25706023 },
+    { 32u, 12048u, 3012u, 0xabbe838fu, 1819962.0845907927,
+      15024u, 3756u, 0xc67b1bc6u, 2336701.8679942116 },
+    { 94u, 43476u, 10869u, 0xdcf204c3u, 443357.4267754619,
+      58548u, 14637u, 0x3fcd35dcu, 634241.293543692 },
+    { 89u, 207420u, 51855u, 0x00000000u, 179517289.6075666,
+      859500u, 214875u, 0x00000000u, 665734461.3001978 },
+    { 122u, 21312u, 5328u, 0x87088848u, 3752965.298646883,
+      17688u, 4422u, 0xfcd179f4u, 2834708.237727262 },
+    { 171u, 30792u, 7698u, 0x94351016u, 201512.94645340383,
+      15768u, 3942u, 0x42fb4bc6u, 222946.65086129296 },
+    { 59u, 36732u, 9183u, 0x00000000u, 34540918.56587076,
+      61908u, 15477u, 0x00000000u, 55623614.12408131 },
+    { 150u, 103476u, 25869u, 0x00000000u, 21578838.06034378,
+      170268u, 42567u, 0x00000000u, 35559298.54282129 },
+    { 43u, 28788u, 7197u, 0x00000000u, 1061725.9718855126,
+      45396u, 11349u, 0x00000000u, 1740233.3272142494 },
+    { 91u, 58116u, 14529u, 0x00000000u, 30121841.76097384,
+      498396u, 124599u, 0x00000000u, 257777089.96799448 },
+    { 66u, 11244u, 2811u, 0x82a74ac9u, 2071676.4699050933,
+      9300u, 2325u, 0xa6500ff7u, 1557417.0182373524 },
+    { 23u, 6576u, 1644u, 0x9b8be53au, 43153.37866292801,
+      3456u, 864u, 0xfbd9b873u, 23065.01239799708 },
+    { 121u, 79236u, 19809u, 0x00000000u, 51655387.76691022,
+      151788u, 37947u, 0x00000000u, 96979103.4189771 },
+    { 79u, 40452u, 10113u, 0x5a1391f3u, 7074588.076109738,
+      73188u, 18297u, 0x5d452d30u, 12919786.609882087 },
+    { 85u, 40980u, 10245u, 0x81968dd1u, 1603821.5350507533,
+      60972u, 15243u, 0xe750cfbcu, 2726285.8066833415 },
+    { 179u, 358092u, 89523u, 0x00000000u, 308941864.6895232,
+      1406148u, 351537u, 0x00000000u, 1072400856.3296926 },
 };
 
 static void TestGpuStrokeAgainstJavaScript()
@@ -1049,33 +1105,34 @@ static void TestGpuStrokeAgainstJavaScript()
         const int joints = static_cast<int>(i % 3);
         const int caps = static_cast<int>(i / 3 % 3);
 
-        gpu::PathState state;
-        CHECK(gpu::FeedPath(state, commands.data(), commands.size(), 0, pixel_scale) == commands.size());
-        const size_t size = gpu::StrokeSize(state, thicknesses[i % 4] / 2, joints, caps, pixel_scale);
-        CHECK(size == reference.mesh_size);
-        if (size != reference.mesh_size) {
-            std::printf("  webgpu stroke case %zu: mesh size %zu, expected %u\n", i, size, reference.mesh_size);
-            std::printf("::error::webgpu stroke case %zu: mesh size %zu, expected %u\n", i, size, reference.mesh_size);
-            continue;
-        }
-        std::vector<float> mesh(size);
-        CHECK(gpu::FillMesh(state, mesh.data(), mesh.size()) == reference.index_count);
-        std::vector<float> flat(size);
-        CHECK(gpu::FillMesh(state, flat.data(), flat.size(), true) == reference.index_count);
-        if (reference.mesh_hash == 0) {
-            continue;
-        }
-        const uint32_t hash = FnvCanonical(mesh.data(), mesh.size());
-        CHECK(hash == reference.mesh_hash);
-        if (hash != reference.mesh_hash) {
-            std::printf("  webgpu stroke case %zu: mesh hash %08x, expected %08x\n", i, hash, reference.mesh_hash);
-            std::printf("::error::webgpu stroke case %zu: mesh hash %08x, expected %08x\n", i, hash, reference.mesh_hash);
-        }
-        const uint32_t flat_hash = FnvCanonical(flat.data(), flat.size());
-        CHECK(flat_hash == reference.flat_hash);
-        if (flat_hash != reference.flat_hash) {
-            std::printf("  webgpu stroke case %zu: flat hash %08x, expected %08x\n", i, flat_hash, reference.flat_hash);
-            std::printf("::error::webgpu stroke case %zu: flat hash %08x, expected %08x\n", i, flat_hash, reference.flat_hash);
+        for (const bool flat : { false, true }) {
+            const uint32_t expected_size = flat ? reference.flat_size : reference.mesh_size;
+            const uint32_t expected_hash = flat ? reference.flat_hash : reference.mesh_hash;
+
+            gpu::PathState state;
+            CHECK(gpu::FeedPath(state, commands.data(), commands.size(), 0, pixel_scale) == commands.size());
+            const size_t size = gpu::StrokeSize(state, thicknesses[i % 4] / 2, joints, caps, pixel_scale,
+                kMiterLimits[i % 5], flat);
+            CHECK(size == expected_size);
+            if (size != expected_size) {
+                std::printf("::error::webgpu stroke case %zu (flat %d): mesh size %zu, expected %u\n",
+                    i, flat ? 1 : 0, size, expected_size);
+                continue;
+            }
+            std::vector<float> mesh(size);
+            CHECK(gpu::FillMesh(state, mesh.data(), mesh.size(), flat)
+                == (flat ? reference.flat_index_count : reference.index_count));
+            CHECK(NearSum(PositionSum(mesh, gpu::kVertexSize),
+                flat ? reference.flat_position_sum : reference.position_sum));
+            if (expected_hash == 0) {
+                continue;
+            }
+            const uint32_t hash = FnvCanonical(mesh.data(), mesh.size());
+            CHECK(hash == expected_hash);
+            if (hash != expected_hash) {
+                std::printf("::error::webgpu stroke case %zu (flat %d): mesh hash %08x, expected %08x\n",
+                    i, flat ? 1 : 0, hash, expected_hash);
+            }
         }
     }
 }
@@ -1125,10 +1182,9 @@ int main()
     TestStrokeJoins();
     TestStrokeCaps();
     TestStrokeCurve();
-    TestJsHypot();
     TestStrokeAgainstJavaScript();
     TestGpuStrokeLine();
-    TestGpuStrokeJoins();
+    TestGpuFlattenCurves();
     TestGpuStrokeCurve();
     TestGpuStrokeAgainstJavaScript();
     TestHash();

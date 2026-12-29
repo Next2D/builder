@@ -19,11 +19,12 @@
 //       経路は空になる。
 //   reset()
 //       経路を空にする。
-//   strokeSize(thickness, joints, caps, pixelScale) -> number
+//   strokeSize(thickness, joints, caps, pixelScale, miterLimit) -> number
 //       いまの経路を「線の外周をなぞる経路」に置き換え、それを塗りのメッシュにしたときの要素数を
 //       返す (0 なら描く線が無い)。続けて fill() を呼ぶと、線のメッシュが得られる。
 //       thickness は線の太さの半分、joints は 0 = bevel / 1 = miter / 2 = round、
 //       caps は 1 = round / 2 = square。
+//       miterLimit は、とがった角を bevel に切り替える上限 (渡さない古い player では上限なし)。
 //   hash(data) -> number
 //       描画データ (Float32Array) 全体のハッシュ値 (24 ビット)。player が図形のキャッシュの鍵に使う。
 //       描画の方式によらない (メインスレッドから呼ばれる)。
@@ -37,14 +38,18 @@
 //                                   画像で描く線のメッシュの形式)
 //   exportPath(stroke) -> Float64Array
 //   reset()
-//   strokeSize(thickness, joints, caps, pixelScale) -> number
+//   strokeSize(thickness, joints, caps, pixelScale, miterLimit, flat) -> number
 //       いまの経路を「線の外周をなぞる経路」に置き換え、それを塗りのメッシュにしたときの要素数を
 //       返す。続けて fill() を呼ぶと、線のメッシュが得られる。描く線が無ければ 0 を返し、経路には
-//       触らない。引数の意味は WebGL 版と同じ。
+//       触らない。引数の意味は WebGL 版と同じ。flat は、続く fill() に渡す flat と同じ値。
+//       真なら、直線で塗っても縁が丸く見える細かさに曲線を分ける (渡さない古い player では、
+//       どちらの線か分からないので、いつも分ける)。
 #include "Bindings.h"
 
 #include "ShapeAcceleratorCore.h"
 #include "v8/V8Util.h"
+
+#include <limits>
 
 namespace next2d {
 
@@ -150,6 +155,12 @@ inline int StyleArg(const v8::FunctionCallbackInfo<v8::Value>& args, int index)
     return value == 0.0 ? 0 : value == 1.0 ? 1 : value == 2.0 ? 2 : -1;
 }
 
+// とがった角の上限。渡さない古い player では、以前と同じく上限なし
+inline double MiterLimitArg(const v8::FunctionCallbackInfo<v8::Value>& args)
+{
+    return args.Length() > 4 ? NumberArg(args, 4) : std::numeric_limits<double>::infinity();
+}
+
 void StrokeSize(const v8::FunctionCallbackInfo<v8::Value>& args)
 {
     if (args.Length() < 4) {
@@ -159,7 +170,8 @@ void StrokeSize(const v8::FunctionCallbackInfo<v8::Value>& args)
         return;
     }
     args.GetReturnValue().Set(static_cast<double>(shape::StrokeSize(
-        t_path, NumberArg(args, 0), StyleArg(args, 1), StyleArg(args, 2), NumberArg(args, 3))));
+        t_path, NumberArg(args, 0), StyleArg(args, 1), StyleArg(args, 2), NumberArg(args, 3),
+        MiterLimitArg(args))));
 }
 
 void Hash(const v8::FunctionCallbackInfo<v8::Value>& args)
@@ -218,8 +230,10 @@ void GpuStrokeSize(const v8::FunctionCallbackInfo<v8::Value>& args)
         args.GetReturnValue().Set(0);
         return;
     }
+    const bool flat = args.Length() > 5 ? args[5]->BooleanValue(args.GetIsolate()) : true;
     args.GetReturnValue().Set(static_cast<double>(shape::gpu::StrokeSize(
-        t_gpu_path, NumberArg(args, 0), StyleArg(args, 1), StyleArg(args, 2), NumberArg(args, 3))));
+        t_gpu_path, NumberArg(args, 0), StyleArg(args, 1), StyleArg(args, 2), NumberArg(args, 3),
+        MiterLimitArg(args), flat)));
 }
 
 void GpuExportPath(const v8::FunctionCallbackInfo<v8::Value>& args)

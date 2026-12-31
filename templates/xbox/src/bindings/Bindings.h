@@ -101,6 +101,13 @@ void PumpWebSocketEvents(v8::Isolate* isolate);
 // 開いたままの接続を閉じる (終了時)
 void ShutdownWebSocket();
 
+// window.next2dNative (next2d_host_set_native_bridge で窓口が設定されたときだけ用意する)
+void InstallNativeBridge(v8::Isolate* isolate, v8::Local<v8::Object> global);
+// ネイティブの処理から届いた 1 通 (結果・出来事) をアプリへ配る。毎フレーム、メインのスレッドで呼ぶ
+void PumpNativeBridge(v8::Isolate* isolate);
+// 届いたまま配っていない 1 通を捨てる (終了時)
+void ShutdownNativeBridge();
+
 // HTMLVideoElement を生成する (Video.cpp)。document.createElement("video") から使用。
 v8::Local<v8::Object> CreateVideoElement(v8::Isolate* isolate, HostContext* host);
 

@@ -67,6 +67,7 @@ FILES=(
     src/bindings/Network.cpp
     src/bindings/Fetch.cpp
     src/bindings/WebSocket.cpp
+    src/bindings/NativeBridge.cpp
     src/platform/WebSocketProvider.cpp
     src/bindings/Canvas.cpp
     src/bindings/ShapeAccelerator.cpp

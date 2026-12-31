@@ -511,6 +511,7 @@ void InstallGlobalBindings(v8::Isolate* isolate, v8::Local<v8::Object> global, H
     InstallFetch(isolate, global, host);
     InstallNetwork(isolate, global, host);  // XMLHttpRequest/Blob/URL/ImageData
     InstallWebSocket(isolate, global);
+    InstallNativeBridge(isolate, global);  // window.next2dNative
     InstallImage(isolate, global, host);
     InstallAudio(isolate, global, host);
 #if !defined(NEXT2D_ENABLE_WEBGPU) || NEXT2D_ENABLE_WEBGPU

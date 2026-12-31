@@ -240,6 +240,43 @@ NEXT2D_HOST_CORE_API void next2d_host_set_websocket_provider(const Next2DWebSock
 NEXT2D_HOST_CORE_API void next2d_host_websocket_event(
     uint32_t id, int32_t kind, const uint8_t* data, size_t size, int32_t code);
 
+/* ネイティブの処理との窓口 (アプリの window.next2dNative)。
+ *
+ * デスクトップ版 (Electron) の window.next2dNative と同じ使い方をアプリへ用意する:
+ *   window.next2dNative.request(method, params) … Promise。結果 (result) で解決し、失敗 (error) で拒否する
+ *   window.next2dNative.onEvent(listener)        … 出来事 { event, data } を受け取る。戻り値で登録を外す
+ * やり取りは、デスクトップ版のネイティブのプロセスと同じ JSON を 1 通ずつ渡す形で行う:
+ *   アプリ → 埋め込み側 (post)                    {"id":1,"method":"…","params":…}
+ *   埋め込み側 → アプリ (next2d_host_native_message) {"id":1,"result":…} / {"id":1,"error":"…"} / {"event":"…","data":…}
+ * そのため、デスクトップ版のネイティブの処理は、標準入出力の代わりにこの関数をつなぐだけで使える。
+ *
+ * コアが受け持つのは、許可したメソッドだけを通すこと、結果を待つ時間の上限 (15 秒)、待っている
+ * 要求の数 (128) と 1 通の大きさ (256 KiB) の上限、結果と出来事をメインのスレッドでアプリへ配ること。
+ * 失敗したときは、デスクトップ版と同じく出来事 "bridge.closed" { reason } をアプリへ配る。 */
+#define NEXT2D_HOST_CORE_HAS_NATIVE_BRIDGE 1
+
+typedef struct Next2DNativeBridgeProvider {
+    /* 以下の関数へそのまま渡される任意の値。 */
+    void* user;
+
+    /* アプリが呼んでよいメソッドの名前を、カンマで区切ったもの (例 "match.open,p2p.send")。
+     * ここに無いメソッドの要求は、埋め込み側へ渡さずに拒否する。必須。 */
+    const char* methods;
+
+    /* アプリからの要求を 1 通 (UTF-8 の JSON、末尾の改行なし) 受け取る。message は呼び出しの間だけ有効。
+     * next2d_host_frame を呼んだスレッドから呼ばれるので、待たずにすぐ戻ること。 */
+    void (*post)(const char* message, size_t size, void* user);
+} Next2DNativeBridgeProvider;
+
+/* ネイティブの処理との窓口を設定する (不要なら呼ばなくてよい)。next2d_host_create の前に呼ぶこと。
+ * 内容はコピーされる。設定したときだけ、アプリに window.next2dNative が用意される。
+ * NULL を渡すと解除する。 */
+NEXT2D_HOST_CORE_API void next2d_host_set_native_bridge(const Next2DNativeBridgeProvider* provider);
+
+/* ネイティブの処理からの 1 通 (UTF-8 の JSON。結果か出来事) をコアへ渡す。どのスレッドから呼んでもよい。
+ * message はコピーされる。アプリへは、次の next2d_host_frame の中で、呼んだ順に届く。 */
+NEXT2D_HOST_CORE_API void next2d_host_native_message(const char* message, size_t size);
+
 /* コアを破棄する。 */
 NEXT2D_HOST_CORE_API void next2d_host_destroy(Next2DHost* host);
 

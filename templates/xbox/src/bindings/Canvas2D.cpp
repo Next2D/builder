@@ -394,8 +394,38 @@ std::string ScaleFontPixelSize(const std::string& font, double scale)
     return font.substr(0, start) + px + font.substr(pos);
 }
 
-// text をラスタライズして surface へ合成する。
-void RasterizeText(Canvas2D* c, const std::wstring& wtext, double x, double y, const RGBA& col)
+// 文字の形を radius (px) だけ外へ太らせる (strokeText の縁)。線の内側は、あとから fillText が
+// 上に重なるので塗りつぶしたままでよい。
+void DilateText(TextBitmap& bmp, double radius, const RGBA& col)
+{
+    const int pad = static_cast<int>(std::ceil(radius)) + 1;
+    const int w = bmp.width + pad * 2, h = bmp.height + pad * 2;
+    std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4, 0);
+    for (int dy = -pad; dy <= pad; ++dy) {
+        for (int dx = -pad; dx <= pad; ++dx) {
+            // 円の縁 1px はなめらかにする
+            const double k = std::min(1.0, radius + 0.5 - std::hypot(dx, dy));
+            if (k <= 0.0) continue;
+            for (int y = 0; y < bmp.height; ++y) {
+                const uint8_t* src = &bmp.rgba[static_cast<size_t>(y) * bmp.width * 4];
+                uint8_t* dst = &out[(static_cast<size_t>(y + pad + dy) * w + pad + dx) * 4];
+                for (int x = 0; x < bmp.width; ++x, src += 4, dst += 4) {
+                    const uint8_t a = static_cast<uint8_t>(src[3] * k);
+                    if (a <= dst[3]) continue;
+                    dst[0] = col.r; dst[1] = col.g; dst[2] = col.b; dst[3] = a;
+                }
+            }
+        }
+    }
+    bmp.rgba.swap(out);
+    bmp.width = w;
+    bmp.height = h;
+    bmp.baseline += pad;
+}
+
+// text をラスタライズして surface へ合成する。outline > 0 なら、その半径 (px) だけ太らせる。
+void RasterizeText(Canvas2D* c, const std::wstring& wtext, double x, double y, const RGBA& col,
+                   double outline = 0.0)
 {
     // 現在の変換の拡大率を文字の大きさへ反映する。player は setTransform(scale, 0, 0, scale, ...)
     // を掛けた状態で、CSS ピクセルのフォントサイズのまま 1 文字ずつ fillText する。拡大率を
@@ -409,6 +439,8 @@ void RasterizeText(Canvas2D* c, const std::wstring& wtext, double x, double y, c
 
     TextBitmap bmp;
     if (!RasterizeTextWithDWrite(font, wtext, col.r, col.g, col.b, bmp)) return;
+    const int pad = outline > 0.0 ? static_cast<int>(std::ceil(outline * scale)) + 1 : 0;
+    if (pad > 0) DilateText(bmp, outline * scale, col);
 
     // fillText の x,y はベースライン起点。ビットマップは左上起点。
     Point origin = Apply(c->state.transform, x, y);
@@ -417,16 +449,18 @@ void RasterizeText(Canvas2D* c, const std::wstring& wtext, double x, double y, c
     if (al == "center") {
         origin.x -= bmp.width / 2.0;
     } else if (al == "right" || al == "end") {
-        origin.x -= bmp.width;
+        origin.x -= bmp.width - pad;
+    } else {
+        origin.x -= pad;
     }
     // textBaseline (device px 近似)。
     const std::string& bl = c->state.text_baseline;
     if (bl == "top" || bl == "hanging") {
-        // 上端起点: そのまま
+        origin.y -= pad;            // 上端起点
     } else if (bl == "middle") {
         origin.y -= bmp.height / 2.0;
     } else if (bl == "bottom" || bl == "ideographic") {
-        origin.y -= bmp.height;
+        origin.y -= bmp.height - pad;
     } else {
         origin.y -= bmp.baseline;   // alphabetic (既定)
     }
@@ -448,13 +482,13 @@ void FillText(const v8::FunctionCallbackInfo<v8::Value>& a)
     RasterizeText(c, wtext, Arg(a,1), Arg(a,2), c->state.fill);
 }
 
-// strokeText: 近似としてグリフを塗りで描画するが色は strokeStyle を使う。
+// strokeText: グリフを線の太さの半分だけ太らせ、strokeStyle の色で描く。
 void StrokeText(const v8::FunctionCallbackInfo<v8::Value>& a)
 {
     v8::Isolate* iso = a.GetIsolate();
     Canvas2D* c = Self(a.This());
     const std::wstring wtext = ToWide(a.Length() > 0 ? ToStdString(iso, a[0]) : "");
-    RasterizeText(c, wtext, Arg(a,1), Arg(a,2), c->state.stroke);
+    RasterizeText(c, wtext, Arg(a,1), Arg(a,2), c->state.stroke, c->state.line_width / 2.0);
 }
 
 // drawImage(source, dx, dy [, dw, dh]) — 画像/canvas を surface へ合成 (最近傍)。
